@@ -45,3 +45,6 @@ notes/
 
 # JS coverage output
 coverage-js/
+
+# Local workspace automation config
+orca.yaml

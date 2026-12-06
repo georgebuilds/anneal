@@ -27,6 +27,17 @@ go run ./cmd/anneal doctor   # confirm a WebGPU device is reachable
 
 You'll need a recent Go toolchain (see `go.mod`). A WebGPU-capable driver is required for the WebGPU backend (anneal links it at runtime via zero-CGO, so you do **not** need a C compiler, CUDA toolkit, or Xcode at build time); the pure-Go CPU interpreter (`anneal train <model> --device=cpu`) runs without one and is the recommended path for environments with no GPU.
 
+### Git worktrees
+
+For parallel git worktrees, use the idempotent `Makefile` targets backed by `scripts/tree-bootstrap.sh` and `scripts/tree-teardown.sh`:
+
+```bash
+make tree-bootstrap   # ensure shared Go/npm caches, warm go mod download, hydrate node_modules
+make tree-teardown    # remove worktree-local node_modules, coverage, and build outputs
+```
+
+`tree-bootstrap` configures shared `GOMODCACHE` / `GOCACHE` directories (warning and continuing if `go` is absent) and hydrates `node_modules` via lockfile-verified hardlink/clone from an existing worktree or `npm ci` against the shared npm cache. `tree-teardown` removes worktree-local outputs (`node_modules/`, `bin/`, `/anneal`, `/wasm`, `coverage.txt`, `coverage.out`, `coverage.html`, `coverage-js/`, `*.out`, `*.test`) without touching shared Go or npm caches.
+
 ### Optional: regenerating `docs/og-image.png`
 
 The repo's social preview PNG (`docs/og-image.png`) is rasterized from `docs/og-image.svg`. If you edit the SVG, regenerate the PNG with the Node helper declared in `package.json`:
