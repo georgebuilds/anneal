@@ -1,4 +1,4 @@
-.PHONY: build test fmt vet lint coverage coverage-html
+.PHONY: build test fmt vet lint coverage coverage-html tree-bootstrap tree-teardown
 
 BINARY := bin/anneal
 
@@ -26,3 +26,9 @@ coverage:
 
 coverage-html: coverage
 	go tool cover -html=coverage.out -o coverage.html
+
+tree-bootstrap:
+	@./scripts/tree-bootstrap.sh
+
+tree-teardown:
+	@./scripts/tree-teardown.sh
