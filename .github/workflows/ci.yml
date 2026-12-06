@@ -14,10 +14,10 @@ jobs:
     timeout-minutes: 35
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v6
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
 
@@ -54,7 +54,7 @@ jobs:
       # repo Settings, Secrets and variables, Actions. Without it, uploads
       # from private repos or protected forks will fail.
       - name: Upload Go coverage to Codecov
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           files: coverage.txt
           flags: backend
@@ -74,10 +74,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v6
+      - uses: actions/checkout@v7
 
       - name: Set up Node
-        uses: actions/setup-node@v6.4.0
+        uses: actions/setup-node@v7.2.0
         with:
           # Pin Node 22: lts/* now resolves to Node 26, where Node 25+'s
           # experimental global localStorage breaks jsdom's localStorage in
@@ -92,7 +92,7 @@ jobs:
         run: npm run coverage
 
       - name: Upload web coverage to Codecov
-        uses: codecov/codecov-action@v6
+        uses: codecov/codecov-action@v7
         with:
           files: coverage-js/lcov.info
           flags: frontend
