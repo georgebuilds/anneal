@@ -56,6 +56,22 @@ func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (ma
 			dt = uop.Dtypes.Float32
 		}
 		switch {
+		case dt.Scalar() == uop.Dtypes.Bool:
+			dst := buf.asI32()
+			if dst == nil {
+				return nil, fmt.Errorf("cpu: leaf %d has no i32 storage", uopIdx)
+			}
+			n := int64(len(data))
+			if n > int64(len(dst)) {
+				n = int64(len(dst))
+			}
+			for i := int64(0); i < n; i++ {
+				if data[i] != 0 {
+					dst[i] = 1
+				} else {
+					dst[i] = 0
+				}
+			}
 		case dt.Scalar() == uop.Dtypes.Int32 || dt.Scalar() == uop.Dtypes.UInt32:
 			// Int leaves arrive bits-in-f32 (the tensor layer's SetData
 			// contract for Int32 data, mirroring the GPU's byte-level

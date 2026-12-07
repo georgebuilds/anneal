@@ -120,13 +120,15 @@ func handleClip(ctx *HandlerCtx) ([]Value, error) {
 	if ctx.Opset >= 11 {
 		// inputs[1] = min, inputs[2] = max (both optional / absent if "")
 		if len(ctx.Inputs) >= 2 && ctx.Inputs[1].IsDevice() {
-			if d := ctx.Inputs[1].Tensor().Data(); len(d) >= 1 {
-				minVal = float64(d[0])
+			tMin := ctx.Inputs[1].Tensor()
+			if d := tMin.Data(); len(d) >= 1 {
+				minVal = decodeLeafScalarToFloat64(tMin.DType(), d[0])
 			}
 		}
 		if len(ctx.Inputs) >= 3 && ctx.Inputs[2].IsDevice() {
-			if d := ctx.Inputs[2].Tensor().Data(); len(d) >= 1 {
-				maxVal = float64(d[0])
+			tMax := ctx.Inputs[2].Tensor()
+			if d := tMax.Data(); len(d) >= 1 {
+				maxVal = decodeLeafScalarToFloat64(tMax.DType(), d[0])
 			}
 		}
 	} else {

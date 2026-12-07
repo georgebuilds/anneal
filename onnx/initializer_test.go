@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	onnxpb "github.com/georgebuilds/anneal/onnx/onnxpb"
+	"github.com/georgebuilds/anneal/tensor"
 	"github.com/georgebuilds/anneal/uop"
 )
 
@@ -315,7 +316,9 @@ func TestTensorFromProto_INT8_RawData_SignExtension(t *testing.T) {
 	if tt.DType() != uop.Dtypes.Int8 {
 		t.Errorf("dtype=%v, want Int8", tt.DType())
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{-1, -128, 127, 0}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{-1, -128, 127, 0}) {
+		t.Errorf("got=%v, want [-1 -128 127 0]", got)
+	}
 }
 
 func TestTensorFromProto_INT16_RawData_SignExtension(t *testing.T) {
@@ -334,7 +337,9 @@ func TestTensorFromProto_INT16_RawData_SignExtension(t *testing.T) {
 	if tt.DType() != uop.Dtypes.Int16 {
 		t.Errorf("dtype=%v, want Int16", tt.DType())
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{-1, -32768, 32767}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{-1, -32768, 32767}) {
+		t.Errorf("got=%v, want [-1 -32768 32767]", got)
+	}
 }
 
 func TestTensorFromProto_INT32_RawData_SignExtension(t *testing.T) {
@@ -352,7 +357,9 @@ func TestTensorFromProto_INT32_RawData_SignExtension(t *testing.T) {
 	if tt.DType() != uop.Dtypes.Int32 {
 		t.Errorf("dtype=%v, want Int32", tt.DType())
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{-1, -2147483648, 2147483647}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{-1, -2147483648, 2147483647}) {
+		t.Errorf("got=%v, want [-1 -2147483648 2147483647]", got)
+	}
 }
 
 // ── UINT8/UINT16/UINT32 raw_data ──────────────────────────────────────────────
@@ -372,7 +379,9 @@ func TestTensorFromProto_UINT8_RawData(t *testing.T) {
 	if tt.DType() != uop.Dtypes.UInt8 {
 		t.Errorf("dtype=%v, want UInt8", tt.DType())
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{0, 255, 128}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{0, 255, 128}) {
+		t.Errorf("got=%v, want [0 255 128]", got)
+	}
 }
 
 func TestTensorFromProto_UINT16_RawData(t *testing.T) {
@@ -390,7 +399,9 @@ func TestTensorFromProto_UINT16_RawData(t *testing.T) {
 	if tt.DType() != uop.Dtypes.UInt16 {
 		t.Errorf("dtype=%v, want UInt16", tt.DType())
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{0, 65535, 32768}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{0, 65535, 32768}) {
+		t.Errorf("got=%v, want [0 65535 32768]", got)
+	}
 }
 
 func TestTensorFromProto_UINT32_RawData(t *testing.T) {
@@ -408,9 +419,10 @@ func TestTensorFromProto_UINT32_RawData(t *testing.T) {
 	if tt.DType() != uop.Dtypes.UInt32 {
 		t.Errorf("dtype=%v, want UInt32", tt.DType())
 	}
-	// Note: 0xFFFFFFFF = 4294967295, but float32 cannot represent it exactly;
-	// the nearest representable is 4.2949673e9. We allow that rounding.
-	sliceApproxEq32(t, tt.Data(), []float32{0, 4294967295.0, 2147483648.0}, 256)
+	// Exact lossless bits-in-f32 round-trip for full uint32 range (including 0xFFFFFFFF).
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{0, 4294967295, 2147483648}) {
+		t.Errorf("got=%v, want [0 4294967295 2147483648]", got)
+	}
 }
 
 // ── BOOL ──────────────────────────────────────────────────────────────────────
@@ -430,9 +442,9 @@ func TestTensorFromProto_BOOL_RawData(t *testing.T) {
 	if tt.DType() != uop.Dtypes.Bool {
 		t.Errorf("dtype=%v, want Bool", tt.DType())
 	}
-	// BOOL is treated as a 1-byte unsigned int by decodeRawIntWidth, so the
-	// raw byte values come through as float32.
-	sliceApproxEq32(t, tt.Data(), []float32{0, 1, 255, 0}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{0, 1, 1, 0}) {
+		t.Errorf("got=%v, want [0 1 1 0]", got)
+	}
 }
 
 // ── INT64 downcast + overflow trap ────────────────────────────────────────────
@@ -459,9 +471,9 @@ func TestTensorFromProto_INT64_RawData_RoundTrip(t *testing.T) {
 	if tt.DType() != uop.Dtypes.Int32 {
 		t.Errorf("dtype=%v, want Int32 (i64 downcast)", tt.DType())
 	}
-	want := []float32{-100, -1, 0, 1, 100, math.MinInt32, math.MaxInt32}
-	// float32 can't represent ±2,147,483,647 exactly; tolerate the rounding.
-	sliceApproxEq32(t, tt.Data(), want, 256)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, vals) {
+		t.Errorf("got=%v, want %v", got, vals)
+	}
 }
 
 func TestTensorFromProto_INT64_RawData_OverflowTrap(t *testing.T) {
@@ -528,7 +540,9 @@ func TestTensorFromProto_INT64_Int64Data_RoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tensorFromProto: %v", err)
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{-7, 0, 7}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{-7, 0, 7}) {
+		t.Errorf("got=%v, want [-7 0 7]", got)
+	}
 }
 
 // ── UINT64 round-trip + overflow trap ─────────────────────────────────────────
@@ -545,7 +559,9 @@ func TestTensorFromProto_UINT64_Uint64Data(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tensorFromProto: %v", err)
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{0, 42, float32(math.MaxUint32)}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{0, 42, math.MaxUint32}) {
+		t.Errorf("got=%v, want [0 42 %d]", got, int64(math.MaxUint32))
+	}
 }
 
 func TestTensorFromProto_UINT64_OverflowsUint32_Errors(t *testing.T) {
@@ -595,7 +611,9 @@ func TestTensorFromProto_INT32_Int32Data(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tensorFromProto: %v", err)
 	}
-	sliceApproxEq32(t, tt.Data(), []float32{-100, -1, 0, 100}, 0)
+	if got := decodeIntsForTest(tt); !int64SliceEq(got, []int64{-100, -1, 0, 100}) {
+		t.Errorf("got=%v, want [-100 -1 0 100]", got)
+	}
 }
 
 // ── unsupported dtypes ────────────────────────────────────────────────────────
@@ -763,10 +781,19 @@ func TestTensorFromProto_LittleEndianDecode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("tensorFromProto: %v", err)
 	}
-	got := tt.Data()
-	if len(got) != 1 || got[0] != float32(0x01020304) {
-		t.Errorf("LE decode: got=%v, want [%v]", got, float32(0x01020304))
+	got := decodeIntsForTest(tt)
+	if len(got) != 1 || got[0] != 0x01020304 {
+		t.Errorf("LE decode: got=%v, want [%d]", got, 0x01020304)
 	}
+}
+
+func decodeIntsForTest(tt *tensor.Tensor) []int64 {
+	d := tt.Data()
+	out := make([]int64, len(d))
+	for i, f := range d {
+		out[i] = decodeLeafScalarToInt64(tt.DType(), f)
+	}
+	return out
 }
 
 // ── initializer hash key determinism ──────────────────────────────────────────

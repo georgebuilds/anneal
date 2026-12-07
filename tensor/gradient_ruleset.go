@@ -281,26 +281,24 @@ func buildGradient() GradRuleset {
 
 	// OpPad backward: shrink to remove the padding from the adjoint
 	m[uop.OpPad] = func(u uop.UOp, nodeT *Tensor, adj *Tensor, shapeCache map[uint32][]shape.Sint, device string) []*Tensor {
-		padding := u.Arg().([][2]int64)
+		padding := padOrShrinkArgToSints(u.Arena(), u.Arg())
 		srcSints := shapeCache[u.Src(0).Index()]
-		srcSh := shape.AsInts(srcSints)
-		shrinkArg := make([][2]int64, len(padding))
+		shrinkArg := make([][2]shape.Sint, len(padding))
 		for i, p := range padding {
-			shrinkArg[i] = [2]int64{p[0], p[0] + srcSh[i]}
+			shrinkArg[i] = [2]shape.Sint{p[0], shape.Add(p[0], srcSints[i])}
 		}
-		return []*Tensor{adj.Shrink(shrinkArg)}
+		return []*Tensor{adj.ShrinkSints(shrinkArg)}
 	}
 
 	// OpShrink backward: pad to restore the missing elements as zero
 	m[uop.OpShrink] = func(u uop.UOp, nodeT *Tensor, adj *Tensor, shapeCache map[uint32][]shape.Sint, device string) []*Tensor {
-		shrinkArg := u.Arg().([][2]int64)
+		shrinkArg := padOrShrinkArgToSints(u.Arena(), u.Arg())
 		srcSints := shapeCache[u.Src(0).Index()]
-		srcSh := shape.AsInts(srcSints)
-		padArg := make([][2]int64, len(shrinkArg))
+		padArg := make([][2]shape.Sint, len(shrinkArg))
 		for i, p := range shrinkArg {
-			padArg[i] = [2]int64{p[0], srcSh[i] - p[1]}
+			padArg[i] = [2]shape.Sint{p[0], shape.Sub(srcSints[i], p[1])}
 		}
-		return []*Tensor{adj.Pad(padArg)}
+		return []*Tensor{adj.PadSints(padArg)}
 	}
 
 	// OpFlip backward: flip the same axes

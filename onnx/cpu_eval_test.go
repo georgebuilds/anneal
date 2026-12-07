@@ -79,7 +79,16 @@ func (s *cpuEvalState) evalNoCache(u uop.UOp, sh []shape.Sint) (cpuArr, error) {
 			// Fall back to len(data) as a 1-D shape.
 			bSh = []shape.Sint{shape.Const(int64(len(data)))}
 		}
-		return cpuArr{data: append([]float32{}, data...), shape: bSh}, nil
+		cp := make([]float32, len(data))
+		dt := u.DType()
+		if dt != nil && (dt.IsInt() || dt.IsBool()) {
+			for i, f := range data {
+				cp[i] = float32(decodeLeafScalarToInt64(dt, f))
+			}
+		} else {
+			copy(cp, data)
+		}
+		return cpuArr{data: cp, shape: bSh}, nil
 	case uop.OpConst:
 		var v float32
 		switch a := u.Arg().(type) {

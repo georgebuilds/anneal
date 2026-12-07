@@ -1394,6 +1394,9 @@ func (l *lowerer) emitIndex(u uop.UOp) string {
 		} else if l.widenF16 && s == uop.Dtypes.Float16 {
 			rhs = fmt.Sprintf("f32(%s)", rhs)
 			emitDType = uop.Dtypes.Float32
+		} else if !isLocal && s == uop.Dtypes.Bool {
+			// Bool storage buffers bind as array<u32>; convert non-zero u32 to WGSL bool.
+			rhs = fmt.Sprintf("(%s != 0u)", rhs)
 		}
 	}
 	letName := fmt.Sprintf("t%d", u.Index())

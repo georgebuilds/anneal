@@ -87,10 +87,10 @@ func newBuffer(elems int64, dt *uop.DType) (*Buffer, error) {
 		// The semantic twin of the GPU's decoded storage, where the u32 word
 		// is the quantized value's f32 bit pattern.
 		b.f32 = make([]float32, elems)
-	case dt.Scalar() == uop.Dtypes.Int32, dt.Scalar() == uop.Dtypes.UInt32:
+	case dt.Scalar() == uop.Dtypes.Int32, dt.Scalar() == uop.Dtypes.UInt32, dt.Scalar() == uop.Dtypes.Bool:
 		b.i32 = make([]int32, elems)
 	default:
-		return nil, fmt.Errorf("cpu.allocator: unsupported dtype %s for CPU backend (f32/i32, f16/bf16/fp8 quantized-f32, and image dtypes)", dt)
+		return nil, fmt.Errorf("cpu.allocator: unsupported dtype %s for CPU backend (f32/i32/bool, f16/bf16/fp8 quantized-f32, and image dtypes)", dt)
 	}
 	return b, nil
 }

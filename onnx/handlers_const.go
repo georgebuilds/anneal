@@ -27,7 +27,7 @@ func resolveShapeInput(v Value) ([]shape.Sint, error) {
 		}
 		out := make([]shape.Sint, len(data))
 		for i, f := range data {
-			out[i] = shape.Const(int64(f))
+			out[i] = shape.Const(decodeLeafScalarToInt64(t.DType(), f))
 		}
 		return out, nil
 	}
@@ -88,31 +88,22 @@ func handleConstantOfShape(ctx *HandlerCtx) ([]Value, error) {
 	}
 	val := 0.0
 	dt := onnxpb.TensorProto_FLOAT
-	if tp := ctx.Node.Attrs["value"].Tensor(); tp != nil {
+	tp := ctx.Node.Attrs["value"].Tensor()
+	if tp != nil {
 		dt = onnxpb.TensorProto_DataType(tp.GetDataType())
-		if !ctx.StructureOnly {
-			switch dt {
-			case onnxpb.TensorProto_FLOAT:
-				fd := tp.GetFloatData()
-				if len(fd) > 0 {
-					val = float64(fd[0])
-				}
-			case onnxpb.TensorProto_INT32, onnxpb.TensorProto_INT64:
-				vals, err := decodeIntTensor(tp)
-				if err != nil {
-					return nil, err
-				}
-				if len(vals) > 0 {
-					val = float64(vals[0])
-				}
-			default:
-				return nil, fmt.Errorf("constantOfShape: dtype %v not supported", dt)
-			}
-		}
 	}
-	annealDT, _, _, ok := onnxDType(int32(dt))
+	annealDT, srcWidth, _, ok := onnxDType(int32(dt))
 	if !ok {
 		return nil, fmt.Errorf("constantOfShape: dtype %v has no anneal mapping", dt)
+	}
+	if tp != nil && !ctx.StructureOnly {
+		vals, err := decodeTensorData(tp, 1, srcWidth)
+		if err != nil {
+			return nil, fmt.Errorf("constantOfShape: %w", err)
+		}
+		if len(vals) > 0 {
+			val = decodeLeafScalarToFloat64(annealDT, vals[0])
+		}
 	}
 	out := tensor.FullSints(ctx.Arena, sh, val, annealDT, ctx.Device)
 	return []Value{Device(out)}, nil

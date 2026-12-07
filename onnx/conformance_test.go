@@ -35,8 +35,10 @@ import (
 // golden output. Matches the Phase 1/2/3 gates.
 const conformanceTol = float32(1e-3)
 
-// summaryPath is where we drop the grep-able run summary.
-const conformanceSummaryPath = "../test_output_phase4_conformance.txt"
+// conformanceSummaryEnv optionally overrides the summary file output path;
+// when unset, TestConformance_SummaryReport writes inside t.TempDir() so
+// running `go test ./...` does not dirty the repository root.
+const conformanceSummaryEnv = "ANNEAL_CONFORMANCE_SUMMARY"
 
 // conformanceResult is one row of the per-case summary.
 type conformanceResult struct {
@@ -273,7 +275,14 @@ func runConformanceCase(t *testing.T, c conformanceCase) (res conformanceResult)
 			res.FailReason = fmt.Sprintf("decode golden output %d: %v", i, err)
 			return res
 		}
-		want := wantLeaf.Data()
+		rawWant := wantLeaf.Data()
+		want := rawWant
+		if wdt := wantLeaf.DType(); wdt != nil && (wdt.IsInt() || wdt.IsBool()) {
+			want = make([]float32, len(rawWant))
+			for j, f := range rawWant {
+				want[j] = float32(decodeLeafScalarToInt64(wdt, f))
+			}
+		}
 		if len(got) != len(want) {
 			res.Failed = true
 			res.FailReason = fmt.Sprintf("output %d length mismatch: got=%d want=%d", i, len(got), len(want))
@@ -450,8 +459,12 @@ func TestConformance_SummaryReport(t *testing.T) {
 
 	t.Logf("\n%s", sb.String())
 
-	if err := os.WriteFile(conformanceSummaryPath, []byte(sb.String()), 0o644); err != nil {
-		t.Logf("warning: could not write summary to %s: %v", conformanceSummaryPath, err)
+	summaryPath := os.Getenv(conformanceSummaryEnv)
+	if summaryPath == "" {
+		summaryPath = filepath.Join(t.TempDir(), "test_output_phase4_conformance.txt")
+	}
+	if err := os.WriteFile(summaryPath, []byte(sb.String()), 0o644); err != nil {
+		t.Logf("warning: could not write summary to %s: %v", summaryPath, err)
 	}
 
 	// Assertions (per Phase 4 dispatch spec):

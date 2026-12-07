@@ -407,6 +407,8 @@ func (m *CausalSelfAttention) ForwardKVStep(
 	invSqrtD := tensor.FullSints(a, scores.ShapeSints(),
 		1.0/math.Sqrt(float64(D)), m.dtype, m.device)
 	scores = scores.Mul(invSqrtD)
+	clampScores := tensor.FullSints(a, scores.ShapeSints(), 40.0, m.dtype, m.device)
+	scores = scores.Minimum(clampScores)
 
 	// Masked softmax with the multiplicative mask trick (mirrors Forward).
 	// lenMask is [1, 1, 1, MaxLen]; broadcast to [1, H, 1, MaxLen].

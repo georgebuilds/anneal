@@ -55,6 +55,9 @@ func LoadNPZ(a *uop.Arena, path string, device string) (map[string]*tensor.Tenso
 	}
 	defer func() { _ = r.Close() }()
 
+	const maxNPZEntryBytes = 512 << 20
+	const maxNPZTotalBytes = 1 << 30
+	var totalBytes int64
 	out := make(map[string]*tensor.Tensor, len(r.File))
 	for _, f := range r.File {
 		name := strings.TrimSuffix(f.Name, ".npy")
@@ -62,10 +65,17 @@ func LoadNPZ(a *uop.Arena, path string, device string) (map[string]*tensor.Tenso
 		if err != nil {
 			return nil, fmt.Errorf("npy: open npz entry %q: %w", f.Name, err)
 		}
-		data, readErr := io.ReadAll(rc)
+		data, readErr := io.ReadAll(io.LimitReader(rc, maxNPZEntryBytes+1))
 		_ = rc.Close()
 		if readErr != nil {
 			return nil, fmt.Errorf("npy: read npz entry %q: %w", f.Name, readErr)
+		}
+		if int64(len(data)) > maxNPZEntryBytes {
+			return nil, fmt.Errorf("npy: npz entry %q exceeds maximum decompressed size (%d bytes)", f.Name, maxNPZEntryBytes)
+		}
+		totalBytes += int64(len(data))
+		if totalBytes > maxNPZTotalBytes {
+			return nil, fmt.Errorf("npy: npz archive exceeds maximum total decompressed size (%d bytes)", maxNPZTotalBytes)
 		}
 		t, err := parseNPY(a, data, device)
 		if err != nil {
@@ -89,26 +99,29 @@ func parseNPY(a *uop.Arena, data []byte, device string) (*tensor.Tensor, error) 
 	}
 	major := int(data[6])
 
-	var headerLen, dataOffset int
+	var prefixLen int
+	var headerLen64 uint64
 	switch major {
 	case 1:
-		headerLen = int(binary.LittleEndian.Uint16(data[8:10]))
-		dataOffset = 10 + headerLen
+		prefixLen = 10
+		headerLen64 = uint64(binary.LittleEndian.Uint16(data[8:10]))
 	case 2, 3:
 		if len(data) < 12 {
 			return nil, fmt.Errorf("npy: file too short for v%d.x header length field", major)
 		}
-		headerLen = int(binary.LittleEndian.Uint32(data[8:12]))
-		dataOffset = 12 + headerLen
+		prefixLen = 12
+		headerLen64 = uint64(binary.LittleEndian.Uint32(data[8:12]))
 	default:
 		return nil, fmt.Errorf("npy: unsupported format version %d.%d", major, int(data[7]))
 	}
 
-	if dataOffset > len(data) {
-		return nil, fmt.Errorf("npy: declared header length %d exceeds file length", headerLen)
+	if headerLen64 > uint64(len(data)-prefixLen) {
+		return nil, fmt.Errorf("npy: declared header length %d exceeds file length", headerLen64)
 	}
+	headerLen := int(headerLen64)
+	dataOffset := prefixLen + headerLen
 	// Header string: trim trailing spaces and newline used for alignment padding.
-	hdrBytes := data[dataOffset-headerLen : dataOffset]
+	hdrBytes := data[prefixLen:dataOffset]
 	hdr := strings.TrimRight(string(hdrBytes), " \n")
 
 	descr, fortranOrder, shape, err := parseHeader(hdr)
@@ -121,15 +134,9 @@ func parseNPY(a *uop.Arena, data []byte, device string) (*tensor.Tensor, error) 
 		return nil, err
 	}
 
-	nElems := 1
-	for _, s := range shape {
-		nElems *= int(s)
-	}
-
-	expectedBytes := nElems * itemSize
-	if len(data)-dataOffset < expectedBytes {
-		return nil, fmt.Errorf("npy: data payload truncated: need %d bytes, have %d",
-			expectedBytes, len(data)-dataOffset)
+	nElems, expectedBytes, szErr := checkedNPYByteCount(shape, itemSize, len(data)-dataOffset)
+	if szErr != nil {
+		return nil, szErr
 	}
 	raw := data[dataOffset : dataOffset+expectedBytes]
 
@@ -245,6 +252,9 @@ func hdrShapeField(hdr string) ([]int64, error) {
 		if err != nil {
 			return nil, fmt.Errorf("invalid shape dimension %q: %w", tok, err)
 		}
+		if v < 0 {
+			return nil, fmt.Errorf("negative shape dimension %d", v)
+		}
 		shape = append(shape, v)
 	}
 	return shape, nil
@@ -280,12 +290,36 @@ func parseDescr(descr string) (byteOrder byte, typeChar byte, itemSize int, err 
 	}
 	typeChar = descr[0]
 	sz, parseErr := strconv.Atoi(descr[1:])
-	if parseErr != nil {
+	if parseErr != nil || sz <= 0 {
 		err = fmt.Errorf("npy: invalid item size in dtype descriptor: %q", descr)
 		return
 	}
 	itemSize = sz
 	return
+}
+
+func checkedNPYByteCount(shape []int64, itemSize int, avail int) (nElems int, expectedBytes int, err error) {
+	if itemSize <= 0 {
+		return 0, 0, fmt.Errorf("npy: invalid item size %d", itemSize)
+	}
+	var n64 int64 = 1
+	for _, s := range shape {
+		if s < 0 {
+			return 0, 0, fmt.Errorf("npy: negative shape dimension %d", s)
+		}
+		if s > 0 && n64 > math.MaxInt64/s {
+			return 0, 0, fmt.Errorf("npy: shape %v overflows element count", shape)
+		}
+		n64 *= s
+	}
+	if n64 > math.MaxInt64/int64(itemSize) {
+		return 0, 0, fmt.Errorf("npy: shape %v itemSize %d overflows byte size", shape, itemSize)
+	}
+	bytes64 := n64 * int64(itemSize)
+	if bytes64 > int64(avail) {
+		return 0, 0, fmt.Errorf("npy: data payload truncated: need %d bytes, have %d", bytes64, avail)
+	}
+	return int(n64), int(bytes64), nil
 }
 
 // ── data conversion ───────────────────────────────────────────────────────────

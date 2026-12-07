@@ -294,11 +294,36 @@ func buildJVP() map[uop.Op]JVPRule {
 	// the new region with a constant (zero tangent), so padding dx with zeros is
 	// correct regardless of the forward pad value.
 	m[uop.OpShrink] = func(u uop.UOp, nodeT *Tensor, tanOf func(int) *Tensor, sc map[uint32][]shape.Sint, dev string) *Tensor {
-		return tanOf(0).Shrink(u.Arg().([][2]int64))
+		return tanOf(0).ShrinkSints(padOrShrinkArgToSints(u.Arena(), u.Arg()))
 	}
 	m[uop.OpPad] = func(u uop.UOp, nodeT *Tensor, tanOf func(int) *Tensor, sc map[uint32][]shape.Sint, dev string) *Tensor {
-		return tanOf(0).Pad(u.Arg().([][2]int64))
+		return tanOf(0).PadSints(padOrShrinkArgToSints(u.Arena(), u.Arg()))
 	}
 
 	return m
+}
+
+func padOrShrinkArgToSints(a *uop.Arena, arg any) [][2]shape.Sint {
+	switch v := arg.(type) {
+	case [][2]int64:
+		out := make([][2]shape.Sint, len(v))
+		for i, p := range v {
+			out[i] = [2]shape.Sint{shape.Const(p[0]), shape.Const(p[1])}
+		}
+		return out
+	case uop.PadSintArg:
+		out := make([][2]shape.Sint, len(v))
+		for i, p := range v {
+			out[i] = [2]shape.Sint{shape.SintFromShapeDim(a, p[0]), shape.SintFromShapeDim(a, p[1])}
+		}
+		return out
+	case uop.ShrinkSintArg:
+		out := make([][2]shape.Sint, len(v))
+		for i, p := range v {
+			out[i] = [2]shape.Sint{shape.SintFromShapeDim(a, p[0]), shape.SintFromShapeDim(a, p[1])}
+		}
+		return out
+	default:
+		panic(fmt.Sprintf("tensor: unsupported Pad/Shrink arg type %T", arg))
+	}
 }

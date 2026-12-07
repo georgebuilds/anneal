@@ -53,6 +53,9 @@ func ReadZBytes(data []byte) (names []string, entries map[string]InspectEntry, e
 	if zerr != nil {
 		return nil, nil, fmt.Errorf("npy: open npz bytes: %w", zerr)
 	}
+	const maxNPZEntryBytes = 512 << 20
+	const maxNPZTotalBytes = 1 << 30
+	var totalBytes int64
 	entries = make(map[string]InspectEntry, len(r.File))
 	names = make([]string, 0, len(r.File))
 	for _, f := range r.File {
@@ -61,10 +64,17 @@ func ReadZBytes(data []byte) (names []string, entries map[string]InspectEntry, e
 		if oerr != nil {
 			return nil, nil, fmt.Errorf("npy: open npz entry %q: %w", f.Name, oerr)
 		}
-		raw, rerr := io.ReadAll(rc)
+		raw, rerr := io.ReadAll(io.LimitReader(rc, maxNPZEntryBytes+1))
 		_ = rc.Close()
 		if rerr != nil {
 			return nil, nil, fmt.Errorf("npy: read npz entry %q: %w", f.Name, rerr)
+		}
+		if int64(len(raw)) > maxNPZEntryBytes {
+			return nil, nil, fmt.Errorf("npy: npz entry %q exceeds maximum decompressed size (%d bytes)", f.Name, maxNPZEntryBytes)
+		}
+		totalBytes += int64(len(raw))
+		if totalBytes > maxNPZTotalBytes {
+			return nil, nil, fmt.Errorf("npy: npz archive exceeds maximum total decompressed size (%d bytes)", maxNPZTotalBytes)
 		}
 		descr, shape, f32, perr := parseNPYBytes(raw)
 		if perr != nil {
@@ -91,27 +101,30 @@ func parseNPYBytes(data []byte) (descr string, shape []int64, f32 []float32, err
 	}
 	major := int(data[6])
 
-	var headerLen, dataOffset int
+	var prefixLen int
+	var headerLen64 uint64
 	switch major {
 	case 1:
-		headerLen = int(uint16Le(data[8:10]))
-		dataOffset = 10 + headerLen
+		prefixLen = 10
+		headerLen64 = uint64(uint16Le(data[8:10]))
 	case 2, 3:
 		if len(data) < 12 {
 			err = fmt.Errorf("npy: file too short for v%d.x header length field", major)
 			return
 		}
-		headerLen = int(uint32Le(data[8:12]))
-		dataOffset = 12 + headerLen
+		prefixLen = 12
+		headerLen64 = uint64(uint32Le(data[8:12]))
 	default:
 		err = fmt.Errorf("npy: unsupported format version %d.%d", major, int(data[7]))
 		return
 	}
-	if dataOffset > len(data) {
-		err = fmt.Errorf("npy: declared header length %d exceeds file length", headerLen)
+	if headerLen64 > uint64(len(data)-prefixLen) {
+		err = fmt.Errorf("npy: declared header length %d exceeds file length", headerLen64)
 		return
 	}
-	hdr := strings.TrimRight(string(data[dataOffset-headerLen:dataOffset]), " \n")
+	headerLen := int(headerLen64)
+	dataOffset := prefixLen + headerLen
+	hdr := strings.TrimRight(string(data[prefixLen:dataOffset]), " \n")
 
 	var fortranOrder bool
 	descr, fortranOrder, shape, err = parseHeader(hdr)
@@ -126,14 +139,9 @@ func parseNPYBytes(data []byte) (descr string, shape []int64, f32 []float32, err
 		return
 	}
 
-	nElems := 1
-	for _, s := range shape {
-		nElems *= int(s)
-	}
-	expectedBytes := nElems * itemSize
-	if len(data)-dataOffset < expectedBytes {
-		err = fmt.Errorf("npy: data payload truncated: need %d bytes, have %d",
-			expectedBytes, len(data)-dataOffset)
+	nElems, expectedBytes, szErr := checkedNPYByteCount(shape, itemSize, len(data)-dataOffset)
+	if szErr != nil {
+		err = szErr
 		return
 	}
 	raw := data[dataOffset : dataOffset+expectedBytes]

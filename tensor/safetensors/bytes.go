@@ -12,6 +12,7 @@
 package safetensors
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -35,12 +36,17 @@ func ReadBytes(data []byte) ([]InspectEntry, error) {
 	if len(data) < 8 {
 		return nil, fmt.Errorf("safetensors: file too short (%d bytes)", len(data))
 	}
+	const maxHeaderBytes = 100 << 20
 	hLen := binary.LittleEndian.Uint64(data[:8])
-	if uint64(len(data)) < 8+hLen {
+	if hLen > uint64(len(data)-8) {
 		return nil, fmt.Errorf("safetensors: header length %d exceeds file length %d", hLen, len(data)-8)
 	}
-	hdrBytes := data[8 : 8+hLen]
-	dataBuf := data[8+hLen:]
+	if hLen > maxHeaderBytes {
+		return nil, fmt.Errorf("safetensors: header length %d exceeds maximum %d", hLen, maxHeaderBytes)
+	}
+	hdrEnd := 8 + int(hLen)
+	hdrBytes := data[8:hdrEnd]
+	dataBuf := data[hdrEnd:]
 
 	// Preserve key order for a stable inspect table. json.Unmarshal into a
 	// map loses order, so we hand-walk the top-level object boundaries to
@@ -96,52 +102,34 @@ func ReadBytes(data []byte) ([]InspectEntry, error) {
 	return out, nil
 }
 
-// orderedTopKeys walks a JSON object's text and returns top-level keys in
-// declaration order. Returns nil on malformed input (the caller already ran
-// json.Unmarshal, so structural errors are surfaced through that path).
+// orderedTopKeys walks a JSON object's token stream and returns top-level keys
+// in declaration order, properly unescaping JSON string escapes. Returns nil on
+// malformed input (the caller already ran json.Unmarshal).
 func orderedTopKeys(hdr []byte) []string {
+	dec := json.NewDecoder(bytes.NewReader(hdr))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil
+	}
+	delim, ok := tok.(json.Delim)
+	if !ok || delim != '{' {
+		return nil
+	}
 	var out []string
-	depth := 0
-	i := 0
-	for i < len(hdr) {
-		c := hdr[i]
-		switch c {
-		case '{', '[':
-			depth++
-			i++
-		case '}', ']':
-			depth--
-			i++
-		case '"':
-			// String literal. If we are at depth 1 and the next non-ws char
-			// after the closing quote is ':', this is a key.
-			start := i
-			i++
-			for i < len(hdr) && hdr[i] != '"' {
-				if hdr[i] == '\\' && i+1 < len(hdr) {
-					i += 2
-					continue
-				}
-				i++
-			}
-			if i >= len(hdr) {
-				return nil
-			}
-			str := string(hdr[start+1 : i])
-			i++ // past closing quote
-			// Look for ':' separator at depth 1.
-			if depth == 1 {
-				j := i
-				for j < len(hdr) && (hdr[j] == ' ' || hdr[j] == '\t' || hdr[j] == '\n' || hdr[j] == '\r') {
-					j++
-				}
-				if j < len(hdr) && hdr[j] == ':' {
-					out = append(out, str)
-				}
-			}
-		default:
-			i++
+	for dec.More() {
+		kt, kerr := dec.Token()
+		if kerr != nil {
+			return nil
 		}
+		key, isStr := kt.(string)
+		if !isStr {
+			return nil
+		}
+		var raw json.RawMessage
+		if verr := dec.Decode(&raw); verr != nil {
+			return nil
+		}
+		out = append(out, key)
 	}
 	return out
 }

@@ -74,10 +74,14 @@ func (d *Device) freeRealizeCacheLocked() {
 // survives alloc.Reset() and is freed on the next scope change.
 func (d *Device) allocCachedIntermediateLocked(elems int64, dt *uop.DType, label string) (*deviceBuffer, error) {
 	const slotElemBytes uint64 = 4
+	byteSize := uint64(elems) * slotElemBytes
+	if minBytes := bufferByteSize(elems, dt); minBytes > byteSize {
+		byteSize = minBytes
+	}
 	buf, err := d.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: label,
 		Usage: gputypes.BufferUsageStorage | gputypes.BufferUsageCopySrc | gputypes.BufferUsageCopyDst,
-		Size:  uint64(elems) * slotElemBytes,
+		Size:  byteSize,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("webgpu: alloc cached intermediate %q: %w", label, err)

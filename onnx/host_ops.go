@@ -137,18 +137,32 @@ func hostRange(node *Node, inputs []Value, st *HostState) (Value, error) {
 	if delta == 0 {
 		return Value{}, fmt.Errorf("range: delta is zero")
 	}
-	var out []int64
+	const maxHostRangeElems = 1 << 20
+	var count int64
 	if delta > 0 {
-		for v := start; v < limit; v += delta {
-			out = append(out, v)
+		if limit > start {
+			// Checked diff in uint64 to avoid int64 overflow on e.g. start=-MaxInt64, limit=MaxInt64.
+			diff := uint64(limit) - uint64(start)
+			steps := (diff-1)/uint64(delta) + 1
+			if steps > maxHostRangeElems {
+				return Value{}, fmt.Errorf("range: length %d exceeds host limit %d", steps, maxHostRangeElems)
+			}
+			count = int64(steps)
 		}
 	} else {
-		for v := start; v > limit; v += delta {
-			out = append(out, v)
+		if start > limit {
+			diff := uint64(start) - uint64(limit)
+			absDelta := uint64(-delta)
+			steps := (diff-1)/absDelta + 1
+			if steps > maxHostRangeElems {
+				return Value{}, fmt.Errorf("range: length %d exceeds host limit %d", steps, maxHostRangeElems)
+			}
+			count = int64(steps)
 		}
 	}
-	if out == nil {
-		out = []int64{}
+	out := make([]int64, count)
+	for i := int64(0); i < count; i++ {
+		out[i] = start + i*delta
 	}
 	return HostInts(out), nil
 }
@@ -396,14 +410,16 @@ func asHostScalar(v Value) (int64, error) {
 // initializer policy in §3 of the plan).
 func decodeIntTensor(tp *onnxpb.TensorProto) ([]int64, error) {
 	dt := onnxpb.TensorProto_DataType(tp.GetDataType())
-	dims := tp.GetDims()
-	elems := int64(1)
-	for _, d := range dims {
-		elems *= d
+	elems, err := checkedONNXElemCount(tp.GetDims())
+	if err != nil {
+		return nil, fmt.Errorf("decodeIntTensor: %w", err)
 	}
 	switch dt {
 	case onnxpb.TensorProto_INT32:
 		if td := tp.GetInt32Data(); len(td) > 0 {
+			if elems >= 0 && len(td) != elems {
+				return nil, fmt.Errorf("iNT32 int32_data length %d != %d", len(td), elems)
+			}
 			out := make([]int64, len(td))
 			for i, v := range td {
 				out[i] = int64(v)
@@ -411,7 +427,7 @@ func decodeIntTensor(tp *onnxpb.TensorProto) ([]int64, error) {
 			return out, nil
 		}
 		raw := tp.GetRawData()
-		if elems > 0 && int64(len(raw)) != elems*4 {
+		if elems >= 0 && len(raw) != elems*4 {
 			return nil, fmt.Errorf("iNT32 raw_data length %d != %d", len(raw), elems*4)
 		}
 		out := make([]int64, len(raw)/4)
@@ -424,12 +440,15 @@ func decodeIntTensor(tp *onnxpb.TensorProto) ([]int64, error) {
 		return out, nil
 	case onnxpb.TensorProto_INT64:
 		if td := tp.GetInt64Data(); len(td) > 0 {
+			if elems >= 0 && len(td) != elems {
+				return nil, fmt.Errorf("iNT64 int64_data length %d != %d", len(td), elems)
+			}
 			out := make([]int64, len(td))
 			copy(out, td)
 			return out, nil
 		}
 		raw := tp.GetRawData()
-		if elems > 0 && int64(len(raw)) != elems*8 {
+		if elems >= 0 && len(raw) != elems*8 {
 			return nil, fmt.Errorf("iNT64 raw_data length %d != %d", len(raw), elems*8)
 		}
 		out := make([]int64, len(raw)/8)

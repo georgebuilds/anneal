@@ -13,6 +13,7 @@ package viz
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/georgebuilds/anneal/tensor/npy"
@@ -40,8 +41,8 @@ type TensorInfo struct {
 	Name    string    `json:"name"`
 	Shape   []int64   `json:"shape"`
 	DType   string    `json:"dtype"`
-	Numel   int       `json:"numel"`
-	Bytes   int       `json:"bytes"`
+	Numel   int64     `json:"numel"`
+	Bytes   int64     `json:"bytes"`
 	Preview []float32 `json:"preview"`
 }
 
@@ -93,39 +94,44 @@ func BuildInspect(format string, payload []byte) *InspectResult {
 }
 
 func npyTensorInfo(name string, e npy.InspectEntry) TensorInfo {
-	numel := 1
-	for _, s := range e.Shape {
-		numel *= int(s)
-	}
-	if numel < 0 {
-		numel = 0
-	}
+	numel, nbytes := checkedInspectNumelAndBytes(e.Shape, npyItemSize(e.DType))
 	return TensorInfo{
 		Name:    name,
 		Shape:   e.Shape,
 		DType:   e.DType,
 		Numel:   numel,
-		Bytes:   numel * npyItemSize(e.DType),
+		Bytes:   nbytes,
 		Preview: preview(e.Data),
 	}
 }
 
 func safetensorsTensorInfo(e safetensors.InspectEntry) TensorInfo {
-	numel := 1
-	for _, s := range e.Shape {
-		numel *= int(s)
-	}
-	if numel < 0 {
-		numel = 0
-	}
+	numel, nbytes := checkedInspectNumelAndBytes(e.Shape, stItemSize(e.DType))
 	return TensorInfo{
 		Name:    e.Name,
 		Shape:   e.Shape,
 		DType:   e.DType,
 		Numel:   numel,
-		Bytes:   numel * stItemSize(e.DType),
+		Bytes:   nbytes,
 		Preview: preview(e.Data),
 	}
+}
+
+func checkedInspectNumelAndBytes(shape []int64, itemSize int) (int64, int64) {
+	numel := int64(1)
+	for _, s := range shape {
+		if s < 0 {
+			return 0, 0
+		}
+		if s > 0 && numel > math.MaxInt64/s {
+			return 0, 0
+		}
+		numel *= s
+	}
+	if itemSize <= 0 || (numel > 0 && numel > math.MaxInt64/int64(itemSize)) {
+		return numel, 0
+	}
+	return numel, numel * int64(itemSize)
 }
 
 // preview returns the leading slice of data, truncated to previewLen, as a

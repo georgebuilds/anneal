@@ -161,26 +161,46 @@ func interpret(item schedule.ExecItem, bufs map[uint32]*Buffer) error {
 		if ferr != nil {
 			return ferr
 		}
-		val, verr := st.evalFloat(body)
-		if verr != nil {
-			return verr
+		if dst := outBuf.asF32(); dst != nil {
+			val, verr := st.evalFloat(body)
+			if verr != nil {
+				return verr
+			}
+			// Narrow-dtype outputs quantize at the store boundary, mirroring the
+			// GPU's RTNE store helpers (f16 narrowing, _bf16_rtne_bits,
+			// _fp8*_rtne_bits). Quantize is the identity for f32/i32, so this
+			// gate keeps the hot path branch-cheap without a dtype switch.
+			if dt := outDesc.DType; dt != nil && dt.IsFloat() && dt.Scalar() != uop.Dtypes.Float32 && !dt.IsImage() {
+				val = dt.Quantize(val)
+			}
+			if flatOut < 0 || flatOut >= int64(len(dst)) {
+				return fmt.Errorf("interp: output flat index %d out of range [0,%d)", flatOut, len(dst))
+			}
+			dst[flatOut] = val
+		} else if dstI32 := outBuf.asI32(); dstI32 != nil {
+			if flatOut < 0 || flatOut >= int64(len(dstI32)) {
+				return fmt.Errorf("interp: output flat index %d out of range [0,%d)", flatOut, len(dstI32))
+			}
+			if outDesc.DType != nil && outDesc.DType.Scalar() == uop.Dtypes.Bool {
+				val, verr := st.evalFloat(body)
+				if verr != nil {
+					return verr
+				}
+				if val != 0 {
+					dstI32[flatOut] = 1
+				} else {
+					dstI32[flatOut] = 0
+				}
+			} else {
+				iv, verr := st.evalInt(body)
+				if verr != nil {
+					return verr
+				}
+				dstI32[flatOut] = int32(iv)
+			}
+		} else {
+			return fmt.Errorf("interp: output buffer has no f32 or i32 storage (dt=%s)", outBuf.DType())
 		}
-		// Narrow-dtype outputs quantize at the store boundary, mirroring the
-		// GPU's RTNE store helpers (f16 narrowing, _bf16_rtne_bits,
-		// _fp8*_rtne_bits). Quantize is the identity for f32/i32, so this
-		// gate keeps the hot path branch-cheap without a dtype switch.
-		if dt := outDesc.DType; dt != nil && dt.IsFloat() && dt.Scalar() != uop.Dtypes.Float32 && !dt.IsImage() {
-			val = dt.Quantize(val)
-		}
-
-		dst := outBuf.asF32()
-		if dst == nil {
-			return fmt.Errorf("interp: output buffer is not f32-typed (dt=%s)", outBuf.DType())
-		}
-		if flatOut < 0 || flatOut >= int64(len(dst)) {
-			return fmt.Errorf("interp: output flat index %d out of range [0,%d)", flatOut, len(dst))
-		}
-		dst[flatOut] = val
 
 		// Increment counters (innermost = last index, wraps to outer).
 		if !incCounters(counters, rangeSizes) {
@@ -430,6 +450,19 @@ func (st *state) evalFloat(u uop.UOp) (float32, error) {
 			return 0, err
 		}
 		if a != 0 && b != 0 {
+			return 1, nil
+		}
+		return 0, nil
+	case uop.OpOr:
+		a, err := st.evalFloat(u.Src(0))
+		if err != nil {
+			return 0, err
+		}
+		b, err := st.evalFloat(u.Src(1))
+		if err != nil {
+			return 0, err
+		}
+		if a != 0 || b != 0 {
 			return 1, nil
 		}
 		return 0, nil
@@ -713,8 +746,16 @@ func (st *state) evalInt(u uop.UOp) (int64, error) {
 		}
 		return v, nil
 	case uop.OpCast:
-		// Index dtype upcasts (i32↔i64) are no-ops at the host level.
-		return st.evalInt(u.Src(0))
+		// Index dtype upcasts (i32<->i64) and float->int casts.
+		inner := u.Src(0)
+		if inner.DType() != nil && inner.DType().IsFloat() {
+			fv, err := st.evalFloat(inner)
+			if err != nil {
+				return 0, err
+			}
+			return int64(fv), nil
+		}
+		return st.evalInt(inner)
 	case uop.OpAdd:
 		a, err := st.evalInt(u.Src(0))
 		if err != nil {

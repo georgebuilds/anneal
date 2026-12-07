@@ -1,6 +1,7 @@
 package onnx
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -27,12 +28,17 @@ func floatLeaf(t *testing.T, arena *uop.Arena, sh []int64) Value {
 	return Device(x)
 }
 
-// intDeviceLeaf builds a device-tier int32 leaf carrying the given data. Used
-// to exercise the device-tier branches of resolveShapeInput / asHostIntVec.
-func intDeviceLeaf(t *testing.T, arena *uop.Arena, vals []float32) Value {
+// intDeviceLeaf builds a device-tier int32 leaf carrying the given data using
+// the bits-in-f32 host buffer convention. Used to exercise the device-tier
+// branches of resolveShapeInput / asHostIntVec.
+func intDeviceLeaf(t *testing.T, arena *uop.Arena, vals []int32) Value {
 	t.Helper()
 	x := tensor.NewLeaf(arena, []int64{int64(len(vals))}, uop.Dtypes.Int32, "test")
-	x.SetData(vals)
+	raw := make([]float32, len(vals))
+	for i, v := range vals {
+		raw[i] = math.Float32frombits(uint32(v))
+	}
+	x.SetData(raw)
 	return Device(x)
 }
 
@@ -300,7 +306,7 @@ func TestAsHostIntVec(t *testing.T) {
 	}
 	// device int leaf with data
 	arena := uop.NewArena(16)
-	if got, err := asHostIntVec(intDeviceLeaf(t, arena, []float32{3, 4, 5})); err != nil || !int64SliceEq(got, []int64{3, 4, 5}) {
+	if got, err := asHostIntVec(intDeviceLeaf(t, arena, []int32{3, 4, 5})); err != nil || !int64SliceEq(got, []int64{3, 4, 5}) {
 		t.Fatalf("device int leaf: got=%v err=%v", got, err)
 	}
 	// device non-int leaf
@@ -323,7 +329,7 @@ func TestAsHostIntVec(t *testing.T) {
 func TestResolveShapeInput(t *testing.T) {
 	arena := uop.NewArena(16)
 	// device int leaf
-	sh, err := resolveShapeInput(intDeviceLeaf(t, arena, []float32{2, 3}))
+	sh, err := resolveShapeInput(intDeviceLeaf(t, arena, []int32{2, 3}))
 	if err != nil {
 		t.Fatalf("device int leaf err=%v", err)
 	}

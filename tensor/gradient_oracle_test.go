@@ -179,27 +179,24 @@ func applyGradRule(u uop.UOp, nodeT *Tensor, adj *Tensor, shapeCache map[uint32]
 		return []*Tensor{adj.Permute(inv)}
 
 	case uop.OpPad:
-		// Pad → Shrink: remove the padding from the adjoint.
-		// Pad/Shrink only operate on concrete dims (scope guard).
-		padding := u.Arg().([][2]int64)
+		// Pad -> Shrink: remove the padding from the adjoint.
+		padding := padOrShrinkArgToSints(u.Arena(), u.Arg())
 		srcSints := shapeCache[u.Src(0).Index()]
-		srcSh := shape.AsInts(srcSints)
-		shrinkArg := make([][2]int64, len(padding))
+		shrinkArg := make([][2]shape.Sint, len(padding))
 		for i, p := range padding {
-			shrinkArg[i] = [2]int64{p[0], p[0] + srcSh[i]}
+			shrinkArg[i] = [2]shape.Sint{p[0], shape.Add(p[0], srcSints[i])}
 		}
-		return []*Tensor{adj.Shrink(shrinkArg)}
+		return []*Tensor{adj.ShrinkSints(shrinkArg)}
 
 	case uop.OpShrink:
-		// Shrink → Pad: restore the missing elements as zero.
-		shrinkArg := u.Arg().([][2]int64)
+		// Shrink -> Pad: restore the missing elements as zero.
+		shrinkArg := padOrShrinkArgToSints(u.Arena(), u.Arg())
 		srcSints := shapeCache[u.Src(0).Index()]
-		srcSh := shape.AsInts(srcSints)
-		padArg := make([][2]int64, len(shrinkArg))
+		padArg := make([][2]shape.Sint, len(shrinkArg))
 		for i, p := range shrinkArg {
-			padArg[i] = [2]int64{p[0], srcSh[i] - p[1]}
+			padArg[i] = [2]shape.Sint{p[0], shape.Sub(srcSints[i], p[1])}
 		}
-		return []*Tensor{adj.Pad(padArg)}
+		return []*Tensor{adj.PadSints(padArg)}
 
 	case uop.OpFlip:
 		flipArg := u.Arg().([]int64)

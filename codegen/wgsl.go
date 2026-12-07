@@ -500,6 +500,8 @@ func renderInstrs(instrs []Instr, item schedule.ExecItem, ws [3]int, wc [3]int) 
 				fmt.Fprintf(&b, "%sdata0[%s] = _fp8e4m3_rtne_bits(%s);\n", indent(), idxExpr, ins.Expr)
 			case ins.DType != nil && ins.DType.Scalar() == uop.Dtypes.FP8E5M2:
 				fmt.Fprintf(&b, "%sdata0[%s] = _fp8e5m2_rtne_bits(%s);\n", indent(), idxExpr, ins.Expr)
+			case ins.DType != nil && ins.DType.Scalar() == uop.Dtypes.Bool:
+				fmt.Fprintf(&b, "%sdata0[%s] = select(0u, 1u, %s);\n", indent(), idxExpr, ins.Expr)
 			default:
 				fmt.Fprintf(&b, "%sdata0[%s] = %s;\n", indent(), idxExpr, ins.Expr)
 			}
@@ -568,6 +570,9 @@ func aluExpr(op uop.Op, srcs []string, dtype *uop.DType) string {
 	case uop.OpOr:
 		return fmt.Sprintf("(%s | %s)", srcs[0], srcs[1])
 	case uop.OpXor:
+		if dtype != nil && dtype.IsBool() {
+			return fmt.Sprintf("(%s != %s)", srcs[0], srcs[1])
+		}
 		return fmt.Sprintf("(%s ^ %s)", srcs[0], srcs[1])
 	case uop.OpCmpLt:
 		return fmt.Sprintf("(%s < %s)", srcs[0], srcs[1])

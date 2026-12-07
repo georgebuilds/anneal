@@ -183,14 +183,12 @@ func handleGreater(ctx *HandlerCtx) ([]Value, error) {
 	return []Value{Device(b.CmpLt(a))}, nil
 }
 
-// boolNot inverts a bool tensor via 1-x (the bool tensor's 0/1 values flip).
-// anneal has OpOr at the UOp level but it's bitwise, not logical-on-bool with
-// a CmpEq-shaped result; the safest portable expression of !bool is the
-// arithmetic identity, which is correctness-equivalent on the 0/1 domain.
+// boolNot inverts a bool tensor via (t == false), emitting OpCmpEq on Bool
+// which compiles cleanly on both WGSL and the CPU interpreter.
 func boolNot(t *tensor.Tensor) *tensor.Tensor {
 	a := t.Arena()
-	one := tensor.FullSints(a, t.ShapeSints(), 1.0, t.DType(), t.Device())
-	return one.Sub(t)
+	falseT := tensor.FullSints(a, t.ShapeSints(), 0.0, t.DType(), t.Device())
+	return t.CmpEq(falseT)
 }
 
 // handleLessOrEqual: a <= b  ≡  !(a > b)  ≡  !(b < a).
