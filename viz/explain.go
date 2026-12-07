@@ -246,6 +246,7 @@ var noteForHandler = map[string]string{
 	"hModSelf":       "self-cancellation: x mod x = 0",
 	"hIDivSelf":      "self-division: x // x = 1",
 	"hCmpSelf":       "self-comparison: x < x = false",
+	"hCmpNeSelf":     "self-comparison: x ≠ x = false (int/bool)",
 	"hAndFalse":      "absorbing: x & false = false",
 	"hOrTrue":        "absorbing: x | true = true",
 	"hAndZeroInt":    "integer absorbing: x & 0 = 0",
@@ -367,7 +368,7 @@ func rewriteTextForHandler(h string) string {
 		return "0"
 	case "hIDivSelf":
 		return "1"
-	case "hCmpSelf":
+	case "hCmpSelf", "hCmpNeSelf":
 		return "false"
 	case "hAndFalse":
 		return "false"

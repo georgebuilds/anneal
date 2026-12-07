@@ -15,13 +15,26 @@ import (
 // AllocSlot call for a slot fixes its size; subsequent calls with the same
 // slot return the existing Buffer and ignore the elems / dtype arguments
 // (matching the WebGPU reference orchestrator's pattern).
+type slotKey struct {
+	slot int
+	i32  bool
+}
+
+func usesI32Storage(dt *uop.DType) bool {
+	if dt == nil {
+		return false
+	}
+	s := dt.Scalar()
+	return s == uop.Dtypes.Int32 || s == uop.Dtypes.UInt32 || s == uop.Dtypes.Bool
+}
+
 type allocator struct {
-	slots map[int]*Buffer
+	slots map[slotKey]*Buffer
 	all   []*Buffer
 }
 
 func newAllocator() *allocator {
-	return &allocator{slots: make(map[int]*Buffer)}
+	return &allocator{slots: make(map[slotKey]*Buffer)}
 }
 
 // Alloc creates a dedicated, fresh buffer sized to hold elems values of dt.
@@ -34,17 +47,24 @@ func (a *allocator) Alloc(elems int64, dt *uop.DType, _ backend.BufferUsage, _ s
 	return buf, nil
 }
 
-// AllocSlot is the slot-aware variant for intermediates. The first call for
-// a slot fixes the physical size; subsequent calls return that same buffer.
+// AllocSlot is the slot-aware variant for intermediates, partitioned by host
+// storage family (f32 vs i32/bool) so mixed-dtype schedules cannot alias a
+// float intermediate onto an i32 slice or vice versa.
 func (a *allocator) AllocSlot(slot int, elems int64, dt *uop.DType, _ string) (backend.DeviceBuffer, error) {
-	if buf, ok := a.slots[slot]; ok {
+	key := slotKey{slot: slot, i32: usesI32Storage(dt)}
+	if buf, ok := a.slots[key]; ok {
 		return buf, nil
+	}
+	if dt == nil && elems == 0 {
+		if buf, ok := a.slots[slotKey{slot: slot, i32: true}]; ok {
+			return buf, nil
+		}
 	}
 	buf, err := newBuffer(elems, dt)
 	if err != nil {
 		return nil, err
 	}
-	a.slots[slot] = buf
+	a.slots[key] = buf
 	a.all = append(a.all, buf)
 	return buf, nil
 }
@@ -55,7 +75,7 @@ func (a *allocator) Reset() {
 		b.Release()
 	}
 	a.all = nil
-	a.slots = make(map[int]*Buffer)
+	a.slots = make(map[slotKey]*Buffer)
 }
 
 // newBuffer creates a host-resident Buffer of elems × dt. Defaults to f32

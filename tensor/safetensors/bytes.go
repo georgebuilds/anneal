@@ -16,10 +16,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
+	"sort"
 )
 
 // InspectEntry is one decoded tensor surfaced by ReadBytes. DType is the
-// raw safetensors dtype label ("F32", "BF16", "I64", …); Shape is the
+// raw safetensors dtype label ("F32", "BF16", "I64", ...); Shape is the
 // row-major dimensions; Data is the dequantized float32 payload using the
 // same conversion rules LoadTensors applies.
 type InspectEntry struct {
@@ -27,6 +29,66 @@ type InspectEntry struct {
 	DType string
 	Shape []int64
 	Data  []float32
+}
+
+type parsedHeaderTensor struct {
+	Name        string
+	DType       string   `json:"dtype"`
+	Shape       []int64  `json:"shape"`
+	DataOffsets [2]int64 `json:"data_offsets"`
+}
+
+// parseAndValidateHeader decodes a safetensors JSON header in declaration
+// order, rejecting duplicate top-level keys, out-of-range data_offsets, and
+// overlapping non-empty tensor byte spans before any float32 tensor buffer is
+// allocated.
+func parseAndValidateHeader(hdrBytes []byte, dataLen int) ([]parsedHeaderTensor, error) {
+	keys, rawHdr, err := orderedTopEntriesStrict(hdrBytes)
+	if err != nil {
+		return nil, fmt.Errorf("safetensors: parse header JSON: %w", err)
+	}
+
+	entries := make([]parsedHeaderTensor, 0, len(keys))
+	type span struct {
+		name       string
+		start, end int64
+	}
+	spans := make([]span, 0, len(keys))
+
+	for _, name := range keys {
+		if name == "__metadata__" {
+			continue
+		}
+		var te parsedHeaderTensor
+		if err := json.Unmarshal(rawHdr[name], &te); err != nil {
+			return nil, fmt.Errorf("safetensors: parse entry %q: %w", name, err)
+		}
+		te.Name = name
+		start, end := te.DataOffsets[0], te.DataOffsets[1]
+		if start < 0 || end > int64(dataLen) || start > end {
+			return nil, fmt.Errorf("safetensors: tensor %q data_offsets [%d,%d] out of range (data buffer is %d bytes)",
+				name, start, end, dataLen)
+		}
+		if end > start {
+			spans = append(spans, span{name: name, start: start, end: end})
+		}
+		entries = append(entries, te)
+	}
+
+	sort.Slice(spans, func(i, j int) bool {
+		if spans[i].start != spans[j].start {
+			return spans[i].start < spans[j].start
+		}
+		return spans[i].end < spans[j].end
+	})
+	for i := 1; i < len(spans); i++ {
+		if spans[i].start < spans[i-1].end {
+			return nil, fmt.Errorf("safetensors: overlapping data_offsets between %q [%d,%d] and %q [%d,%d]",
+				spans[i-1].name, spans[i-1].start, spans[i-1].end,
+				spans[i].name, spans[i].start, spans[i].end)
+		}
+	}
+	return entries, nil
 }
 
 // ReadBytes parses a safetensors file from an in-memory byte slice and
@@ -48,52 +110,20 @@ func ReadBytes(data []byte) ([]InspectEntry, error) {
 	hdrBytes := data[8:hdrEnd]
 	dataBuf := data[hdrEnd:]
 
-	// Preserve key order for a stable inspect table. json.Unmarshal into a
-	// map loses order, so we hand-walk the top-level object boundaries to
-	// recover insertion order from the JSON text.
-	var rawHdr map[string]json.RawMessage
-	if err := json.Unmarshal(hdrBytes, &rawHdr); err != nil {
-		return nil, fmt.Errorf("safetensors: parse header JSON: %w", err)
-	}
-	keys := orderedTopKeys(hdrBytes)
-	// orderedTopKeys is best-effort; if it returns nothing (corrupt JSON
-	// would have failed Unmarshal above), fall back to map iteration.
-	if len(keys) == 0 {
-		for k := range rawHdr {
-			keys = append(keys, k)
-		}
+	entries, err := parseAndValidateHeader(hdrBytes, len(dataBuf))
+	if err != nil {
+		return nil, err
 	}
 
-	type tensorEntry struct {
-		DType       string   `json:"dtype"`
-		Shape       []int64  `json:"shape"`
-		DataOffsets [2]int64 `json:"data_offsets"`
-	}
-
-	out := make([]InspectEntry, 0, len(keys))
-	for _, name := range keys {
-		if name == "__metadata__" {
-			continue
-		}
-		raw, ok := rawHdr[name]
-		if !ok {
-			continue
-		}
-		var te tensorEntry
-		if err := json.Unmarshal(raw, &te); err != nil {
-			return nil, fmt.Errorf("safetensors: parse entry %q: %w", name, err)
-		}
+	out := make([]InspectEntry, 0, len(entries))
+	for _, te := range entries {
 		start, end := te.DataOffsets[0], te.DataOffsets[1]
-		if start < 0 || end > int64(len(dataBuf)) || start > end {
-			return nil, fmt.Errorf("safetensors: tensor %q data_offsets [%d,%d] out of range (data buffer is %d bytes)",
-				name, start, end, len(dataBuf))
-		}
-		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, name)
+		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, te.Name)
 		if err != nil {
 			return nil, err
 		}
 		out = append(out, InspectEntry{
-			Name:  name,
+			Name:  te.Name,
 			DType: te.DType,
 			Shape: te.Shape,
 			Data:  f32,
@@ -102,34 +132,62 @@ func ReadBytes(data []byte) ([]InspectEntry, error) {
 	return out, nil
 }
 
-// orderedTopKeys walks a JSON object's token stream and returns top-level keys
-// in declaration order, properly unescaping JSON string escapes. Returns nil on
-// malformed input (the caller already ran json.Unmarshal).
+// orderedTopKeys returns top-level JSON object keys in declaration order, or
+// nil on malformed or duplicate-key headers.
 func orderedTopKeys(hdr []byte) []string {
-	dec := json.NewDecoder(bytes.NewReader(hdr))
-	tok, err := dec.Token()
+	keys, _, err := orderedTopEntriesStrict(hdr)
 	if err != nil {
 		return nil
 	}
+	return keys
+}
+
+// orderedTopEntriesStrict walks a JSON object's token stream, returning
+// top-level keys in declaration order along with their raw JSON values, and
+// rejecting duplicate top-level keys or trailing tokens.
+func orderedTopEntriesStrict(hdr []byte) ([]string, map[string]json.RawMessage, error) {
+	dec := json.NewDecoder(bytes.NewReader(hdr))
+	tok, err := dec.Token()
+	if err != nil {
+		return nil, nil, err
+	}
 	delim, ok := tok.(json.Delim)
 	if !ok || delim != '{' {
-		return nil
+		return nil, nil, fmt.Errorf("expected JSON object header")
 	}
-	var out []string
+	var keys []string
+	rawHdr := make(map[string]json.RawMessage)
 	for dec.More() {
 		kt, kerr := dec.Token()
 		if kerr != nil {
-			return nil
+			return nil, nil, kerr
 		}
 		key, isStr := kt.(string)
 		if !isStr {
-			return nil
+			return nil, nil, fmt.Errorf("expected string key")
+		}
+		if _, dup := rawHdr[key]; dup {
+			return nil, nil, fmt.Errorf("duplicate header key %q", key)
 		}
 		var raw json.RawMessage
 		if verr := dec.Decode(&raw); verr != nil {
-			return nil
+			return nil, nil, verr
 		}
-		out = append(out, key)
+		keys = append(keys, key)
+		rawHdr[key] = raw
 	}
-	return out
+	endTok, err := dec.Token()
+	if err != nil {
+		return nil, nil, err
+	}
+	if endDelim, ok := endTok.(json.Delim); !ok || endDelim != '}' {
+		return nil, nil, fmt.Errorf("expected closing '}' in header")
+	}
+	if _, trailingErr := dec.Token(); trailingErr != io.EOF {
+		if trailingErr == nil {
+			return nil, nil, fmt.Errorf("unexpected trailing JSON data in header")
+		}
+		return nil, nil, trailingErr
+	}
+	return keys, rawHdr, nil
 }

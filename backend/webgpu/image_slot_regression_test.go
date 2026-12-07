@@ -33,6 +33,11 @@ func TestImageIntermediateNonMultipleOf4Allocation(t *testing.T) {
 	if len(items) < 2 {
 		t.Fatalf("expected >= 2 kernels for intermediate test, got %d", len(items))
 	}
+	for i, it := range items {
+		if it.Bufs[0].DType != nil && it.Bufs[0].DType.IsImage() && it.Bufs[0].Slot != -1 {
+			t.Errorf("kernel %d image output buffer assigned shared Slot=%d, want dedicated Slot=-1", i, it.Bufs[0].Slot)
+		}
+	}
 	inputs := map[uint32][]float32{in.Index(): {1, 2, 3, 4, 5}}
 
 	// 1. Stateless Run (uses AllocSlot for slotted intermediate).

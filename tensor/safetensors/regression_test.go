@@ -72,3 +72,40 @@ func TestReadBytesUnescapesJSONKeysAndRejectsNegativeDims(t *testing.T) {
 		t.Error("ReadBytes accepted negative shape dimension [-1, 2]")
 	}
 }
+
+func TestSafetensorsRejectsDuplicateKeysAndOverlappingSpans(t *testing.T) {
+	makeRawFile := func(hdr string, dataBytes int) []byte {
+		out := make([]byte, 8+len(hdr)+dataBytes)
+		binary.LittleEndian.PutUint64(out[:8], uint64(len(hdr)))
+		copy(out[8:], hdr)
+		return out
+	}
+
+	// 1. Duplicate top-level JSON keys must be rejected by both ReadBytes and LoadTensors.
+	dupHdr := `{"w":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},"w":{"dtype":"F32","shape":[1],"data_offsets":[4,8]}}`
+	dupBytes := makeRawFile(dupHdr, 8)
+	if _, err := safetensors.ReadBytes(dupBytes); err == nil {
+		t.Error("ReadBytes accepted duplicate top-level header key")
+	}
+	dupPath := filepath.Join(t.TempDir(), "dup.safetensors")
+	if err := os.WriteFile(dupPath, dupBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := safetensors.LoadTensors(dupPath); err == nil {
+		t.Error("LoadTensors accepted duplicate top-level header key")
+	}
+
+	// 2. Overlapping non-empty data_offsets spans must be rejected by both ReadBytes and LoadTensors.
+	ovHdr := `{"a":{"dtype":"F32","shape":[2],"data_offsets":[0,8]},"b":{"dtype":"F32","shape":[2],"data_offsets":[4,12]}}`
+	ovBytes := makeRawFile(ovHdr, 12)
+	if _, err := safetensors.ReadBytes(ovBytes); err == nil {
+		t.Error("ReadBytes accepted overlapping data_offsets [0,8] and [4,12]")
+	}
+	ovPath := filepath.Join(t.TempDir(), "overlap.safetensors")
+	if err := os.WriteFile(ovPath, ovBytes, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := safetensors.LoadTensors(ovPath); err == nil {
+		t.Error("LoadTensors accepted overlapping data_offsets [0,8] and [4,12]")
+	}
+}

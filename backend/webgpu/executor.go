@@ -349,18 +349,24 @@ func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator, ec
 		}
 	} else {
 		// Stateless: slot-shared intermediates (memory reuse within this Run).
-		slotMaxElems := make(map[int]int64)
+		// Size each slot in 4-byte words to cover both scalar count and any
+		// vec4-aligned bufferByteSize requirement across all slot writers.
+		slotMaxWords := make(map[int]int64)
 		for _, item := range items {
 			out := item.Bufs[0]
 			if out.Slot >= 0 {
-				if n := ec.elems(out, item); n > slotMaxElems[out.Slot] {
-					slotMaxElems[out.Slot] = n
+				n := ec.elems(out, item)
+				if minBytes := bufferByteSize(n, out.DType); minBytes > uint64(n)*4 {
+					n = int64((minBytes + 3) / 4)
+				}
+				if n > slotMaxWords[out.Slot] {
+					slotMaxWords[out.Slot] = n
 				}
 			}
 		}
-		for slot, maxElems := range slotMaxElems {
+		for slot, maxWords := range slotMaxWords {
 			label := fmt.Sprintf("%sslot%d", labelPrefix, slot)
-			buf, err := alloc.AllocSlot(slot, maxElems, nil, label)
+			buf, err := alloc.AllocSlot(slot, maxWords, nil, label)
 			if err != nil {
 				return nil, fmt.Errorf("webgpu: alloc slot %d: %w", slot, err)
 			}

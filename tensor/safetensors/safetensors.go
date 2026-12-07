@@ -211,37 +211,19 @@ func LoadTensors(path string) (map[string]Entry, error) {
 		return nil, fmt.Errorf("safetensors: read data: %w", err)
 	}
 
-	// Parse JSON using raw messages so "__metadata__" (different shape) is handled.
-	var rawHdr map[string]json.RawMessage
-	if err := json.Unmarshal(hdrBytes, &rawHdr); err != nil {
-		return nil, fmt.Errorf("safetensors: parse header JSON: %w", err)
+	entries, err := parseAndValidateHeader(hdrBytes, len(dataBuf))
+	if err != nil {
+		return nil, err
 	}
 
-	type tensorEntry struct {
-		DType       string   `json:"dtype"`
-		Shape       []int64  `json:"shape"`
-		DataOffsets [2]int64 `json:"data_offsets"`
-	}
-
-	out := make(map[string]Entry, len(rawHdr))
-	for name, raw := range rawHdr {
-		if name == "__metadata__" {
-			continue
-		}
-		var te tensorEntry
-		if err := json.Unmarshal(raw, &te); err != nil {
-			return nil, fmt.Errorf("safetensors: parse entry %q: %w", name, err)
-		}
+	out := make(map[string]Entry, len(entries))
+	for _, te := range entries {
 		start, end := te.DataOffsets[0], te.DataOffsets[1]
-		if start < 0 || end > int64(len(dataBuf)) || start > end {
-			return nil, fmt.Errorf("safetensors: tensor %q data_offsets [%d,%d] out of range (data buffer is %d bytes)",
-				name, start, end, len(dataBuf))
-		}
-		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, name)
+		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, te.Name)
 		if err != nil {
 			return nil, err
 		}
-		out[name] = Entry{Data: f32, Shape: te.Shape}
+		out[te.Name] = Entry{Data: f32, Shape: te.Shape}
 	}
 	return out, nil
 }

@@ -40,15 +40,16 @@ func (a *allocator) Alloc(elems int64, dt *uop.DType, usage backend.BufferUsage,
 	if usage != backend.BufferUsageLeafInput {
 		flags |= gputypes.BufferUsageCopySrc
 	}
+	byteSize := bufferByteSize(elems, dt)
 	buf, err := a.dev.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: label,
 		Usage: flags,
-		Size:  bufferByteSize(elems, dt),
+		Size:  byteSize,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("webgpu: alloc %q: %w", label, err)
 	}
-	db := &deviceBuffer{dev: a.dev, buf: buf, elems: elems, dt: dt}
+	db := &deviceBuffer{dev: a.dev, buf: buf, elems: elems, dt: dt, byteSize: byteSize}
 	a.dedicated = append(a.dedicated, db)
 	return db, nil
 }
@@ -80,7 +81,7 @@ func (a *allocator) AllocSlot(slot int, elems int64, dt *uop.DType, label string
 	if err != nil {
 		return nil, fmt.Errorf("webgpu: alloc slot %d (%q): %w", slot, label, err)
 	}
-	db := &deviceBuffer{dev: a.dev, buf: buf, elems: elems, dt: dt}
+	db := &deviceBuffer{dev: a.dev, buf: buf, elems: elems, dt: dt, byteSize: byteSize}
 	a.slotBufs[slot] = db
 	return db, nil
 }

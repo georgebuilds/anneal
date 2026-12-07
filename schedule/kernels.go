@@ -470,10 +470,12 @@ func memoryPlan(items []ExecItem) []ExecItem {
 	}
 
 	// doNotAlias: buffers that are outputs (in writtenAt) but never read as
-	// input (final outputs). They must not be aliased.
+	// input (final outputs), plus image-storage buffers (vec4<f32> layout cannot
+	// safely alias 4-byte scalar storage slots).
 	doNotAlias := make(map[uint32]bool)
-	for id := range writtenAt {
-		if !readByAny[id] {
+	for id, first := range writtenAt {
+		outDT := items[first].Bufs[0].DType
+		if !readByAny[id] || (outDT != nil && outDT.IsImage()) {
 			doNotAlias[id] = true
 		}
 	}

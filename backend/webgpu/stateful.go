@@ -93,5 +93,5 @@ func (d *Device) allocCachedIntermediateLocked(elems int64, dt *uop.DType, label
 	if err != nil {
 		return nil, fmt.Errorf("webgpu: alloc cached intermediate %q: %w", label, err)
 	}
-	return &deviceBuffer{dev: d, buf: buf, elems: elems, dt: dt}, nil
+	return &deviceBuffer{dev: d, buf: buf, elems: elems, dt: dt, byteSize: byteSize}, nil
 }
