@@ -176,12 +176,15 @@ func renderInstrs(instrs []Instr, item schedule.ExecItem, ws [3]int, wc [3]int) 
 		b.WriteString("enable f16;\n\n")
 	}
 
-	// Detect whether any range is symbolic
-	hasSymDim := false
-	for _, ins := range instrs {
-		if ins.Symbolic && (ins.Kind == InstrBoundsCheck || ins.Kind == InstrGIDVar || ins.Kind == InstrLoopBegin) {
-			hasSymDim = true
-			break
+	// Detect whether any range or buffer stride uses symbolic variables.
+	symVarNames := kernelSymVarNames(item)
+	hasSymDim := len(symVarNames) > 0
+	if !hasSymDim {
+		for _, ins := range instrs {
+			if ins.Symbolic && (ins.Kind == InstrBoundsCheck || ins.Kind == InstrGIDVar || ins.Kind == InstrLoopBegin) {
+				hasSymDim = true
+				break
+			}
 		}
 	}
 
@@ -212,7 +215,10 @@ func renderInstrs(instrs []Instr, item schedule.ExecItem, ws [3]int, wc [3]int) 
 		// Field count is rounded up to a multiple of 4 so that the struct natural
 		// size stays a multiple of 16 bytes (WGSL's uniform-buffer alignment rule
 		// for var<uniform>). N=1 emits 4 fields → byte-identical to Slice 1.
-		nVars := len(uop.VariablesOf(item.Ast))
+		nVars := len(symVarNames)
+		if nVars == 0 {
+			nVars = len(uop.VariablesOf(item.Ast))
+		}
 		nFields := ((nVars + 3) / 4) * 4
 		if nFields < 4 {
 			nFields = 4
@@ -574,7 +580,7 @@ func aluExpr(op uop.Op, srcs []string, dtype *uop.DType) string {
 	case uop.OpWhere:
 		return fmt.Sprintf("select(%s, %s, %s)", srcs[2], srcs[1], srcs[0])
 	case uop.OpMulAcc:
-		return fmt.Sprintf("(%s + (%s * %s))", srcs[0], srcs[1], srcs[2])
+		return fmt.Sprintf("((%s * %s) + %s)", srcs[0], srcs[1], srcs[2])
 	case uop.OpCast:
 		return fmt.Sprintf("%s(%s)", wgslDType(dtype), srcs[0])
 	case uop.OpBitcast:

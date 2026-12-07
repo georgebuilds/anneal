@@ -44,10 +44,10 @@ func TestAndZeroIntFolds(t *testing.T) {
 
 // ── Self-cancellation: mod / idiv ──────────────────────────────────────────────
 
-// hModSelf: (Mod x x) → Const(0).
+// hModSelf: (Mod x x) -> Const(0) when x is provably non-zero.
 func TestModSelfFolds(t *testing.T) {
 	a := arena()
-	x := a.New(uop.OpDefineVar, uop.Dtypes.Int32, nil, "x", nil)
+	x := a.DefineVar("x", 1, 10)
 	r := sym(mod(a, x, x))
 	if r.Op() != uop.OpConst {
 		t.Fatalf("x%%x: expected Const, got %v", r.Op())
@@ -57,10 +57,10 @@ func TestModSelfFolds(t *testing.T) {
 	}
 }
 
-// hIDivSelf: (IDiv x x) → Const(1).
+// hIDivSelf: (IDiv x x) -> Const(1) when x is provably non-zero.
 func TestIDivSelfFolds(t *testing.T) {
 	a := arena()
-	x := a.New(uop.OpDefineVar, uop.Dtypes.Int32, nil, "x", nil)
+	x := a.DefineVar("x", 1, 10)
 	r := sym(idiv(a, x, x))
 	if r.Op() != uop.OpConst {
 		t.Fatalf("x//x: expected Const, got %v", r.Op())

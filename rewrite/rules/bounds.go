@@ -46,7 +46,7 @@ func BoundsOf(u uop.UOp) Bounds {
 		if u.NSrc() == 2 {
 			lo := BoundsOf(u.Src(0))
 			hi := BoundsOf(u.Src(1))
-			if lo.Valid && hi.Valid {
+			if lo.Valid && hi.Valid && hi.Max != math.MinInt64 {
 				return Bounds{lo.Min, hi.Max - 1, true}
 			}
 		}
@@ -78,10 +78,20 @@ func BoundsOf(u uop.UOp) Bounds {
 
 	switch u.Op() {
 	case uop.OpAdd:
-		return Bounds{s0.Min + s1.Min, s0.Max + s1.Max, true}
+		lo, ok1 := addInt64Bounds(s0.Min, s1.Min)
+		hi, ok2 := addInt64Bounds(s0.Max, s1.Max)
+		if !ok1 || !ok2 {
+			return Bounds{}
+		}
+		return Bounds{lo, hi, true}
 
 	case uop.OpSub:
-		return Bounds{s0.Min - s1.Max, s0.Max - s1.Min, true}
+		lo, ok1 := subInt64Bounds(s0.Min, s1.Max)
+		hi, ok2 := subInt64Bounds(s0.Max, s1.Min)
+		if !ok1 || !ok2 {
+			return Bounds{}
+		}
+		return Bounds{lo, hi, true}
 
 	case uop.OpMul:
 		// Corner products use uop.MulInt64Checked so a silent int64 wrap
@@ -124,7 +134,10 @@ func BoundsOf(u uop.UOp) Bounds {
 
 	case uop.OpIDiv:
 		// Floor division; only tractable when divisor is sign-definite.
-		if s1.Min*s1.Max > 0 {
+		if (s1.Min > 0 && s1.Max > 0) || (s1.Min < 0 && s1.Max < 0) {
+			if s0.Min == math.MinInt64 && (s1.Min == -1 || s1.Max == -1) {
+				return Bounds{}
+			}
 			corners := [4]int64{
 				floorDiv(s0.Min, s1.Min), floorDiv(s0.Min, s1.Max),
 				floorDiv(s0.Max, s1.Min), floorDiv(s0.Max, s1.Max),
@@ -258,6 +271,9 @@ func cmpUOpD(a, b uop.UOp, depth int) int {
 	if c := cmpAny(a.Arg(), b.Arg()); c != 0 {
 		return c
 	}
+	if c := cmpAny(a.Tag(), b.Tag()); c != 0 {
+		return c
+	}
 	if a.NSrc() != b.NSrc() {
 		if a.NSrc() < b.NSrc() {
 			return -1
@@ -311,15 +327,79 @@ func cmpAny(a, b any) int {
 		return 0
 	case float64:
 		bv := b.(float64)
+		aNaN, bNaN := math.IsNaN(av), math.IsNaN(bv)
+		if aNaN || bNaN {
+			if !aNaN {
+				return -1
+			}
+			if !bNaN {
+				return 1
+			}
+			return cmpUint64(math.Float64bits(av), math.Float64bits(bv))
+		}
 		if av < bv {
 			return -1
 		}
 		if av > bv {
 			return 1
 		}
-		return 0
+		return cmpUint64(math.Float64bits(av), math.Float64bits(bv))
 	case string:
 		bv := b.(string)
+		return cmpStr(av, bv)
+	case []int64:
+		bv := b.([]int64)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpInt64(av[i], bv[i]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
+	case [][2]int64:
+		bv := b.([][2]int64)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpInt64(av[i][0], bv[i][0]); c != 0 {
+				return c
+			}
+			if c := cmpInt64(av[i][1], bv[i][1]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
+	case uop.ReduceArg:
+		bv := b.(uop.ReduceArg)
+		if av.Op != bv.Op {
+			if av.Op < bv.Op {
+				return -1
+			}
+			return 1
+		}
+		for i := 0; i < len(av.Axes) && i < len(bv.Axes); i++ {
+			if c := cmpInt(av.Axes[i], bv.Axes[i]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av.Axes), len(bv.Axes))
+	case uop.RangeArg:
+		bv := b.(uop.RangeArg)
+		if av.Type != bv.Type {
+			if av.Type < bv.Type {
+				return -1
+			}
+			return 1
+		}
+		return cmpInt(av.ID, bv.ID)
+	case uop.BufferizeArg:
+		bv := b.(uop.BufferizeArg)
+		if !av.Removable && bv.Removable {
+			return -1
+		}
+		if av.Removable && !bv.Removable {
+			return 1
+		}
+		return 0
+	case uop.Op:
+		bv := b.(uop.Op)
 		if av < bv {
 			return -1
 		}
@@ -327,6 +407,50 @@ func cmpAny(a, b any) int {
 			return 1
 		}
 		return 0
+	case uop.KernelInfo:
+		bv := b.(uop.KernelInfo)
+		return cmpInt(av.NumParams, bv.NumParams)
+	case uop.VarArg:
+		bv := b.(uop.VarArg)
+		return cmpStr(av.Name, bv.Name)
+	case uop.ShapeSintArg:
+		bv := b.(uop.ShapeSintArg)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpShapeDim(av[i], bv[i]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
+	case uop.PadSintArg:
+		bv := b.(uop.PadSintArg)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpShapeDim(av[i][0], bv[i][0]); c != 0 {
+				return c
+			}
+			if c := cmpShapeDim(av[i][1], bv[i][1]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
+	case uop.ShrinkSintArg:
+		bv := b.(uop.ShrinkSintArg)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpShapeDim(av[i][0], bv[i][0]); c != 0 {
+				return c
+			}
+			if c := cmpShapeDim(av[i][1], bv[i][1]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
+	case uop.BoundExprArg:
+		bv := b.(uop.BoundExprArg)
+		for i := 0; i < len(av) && i < len(bv); i++ {
+			if c := cmpBoundDim(av[i], bv[i]); c != 0 {
+				return c
+			}
+		}
+		return cmpInt(len(av), len(bv))
 	}
 	return 0
 }
@@ -343,6 +467,124 @@ func typeTag(a any) int {
 		return 3
 	case string:
 		return 4
+	case []int64:
+		return 5
+	case [][2]int64:
+		return 6
+	case uop.ReduceArg:
+		return 7
+	case uop.RangeArg:
+		return 8
+	case uop.BufferizeArg:
+		return 9
+	case uop.Op:
+		return 10
+	case uop.KernelInfo:
+		return 11
+	case uop.VarArg:
+		return 12
+	case uop.ShapeSintArg:
+		return 13
+	case uop.PadSintArg:
+		return 14
+	case uop.ShrinkSintArg:
+		return 15
+	case uop.BoundExprArg:
+		return 16
 	}
-	return 5
+	return 17
+}
+
+func addInt64Bounds(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
+}
+
+func subInt64Bounds(a, b int64) (int64, bool) {
+	if (b < 0 && a > math.MaxInt64+b) || (b > 0 && a < math.MinInt64+b) {
+		return 0, false
+	}
+	return a - b, true
+}
+
+func cmpInt(a, b int) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func cmpInt64(a, b int64) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func cmpUint64(a, b uint64) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func cmpStr(a, b string) int {
+	if a < b {
+		return -1
+	}
+	if a > b {
+		return 1
+	}
+	return 0
+}
+
+func cmpShapeDim(a, b uop.ShapeDim) int {
+	if !a.Sym && b.Sym {
+		return -1
+	}
+	if a.Sym && !b.Sym {
+		return 1
+	}
+	if !a.Sym {
+		return cmpInt64(a.V, b.V)
+	}
+	if c := cmpStr(a.VarName, b.VarName); c != 0 {
+		return c
+	}
+	return cmpInt64(a.Mul, b.Mul)
+}
+
+func cmpBoundDim(a, b uop.BoundDim) int {
+	if !a.Sym && b.Sym {
+		return -1
+	}
+	if a.Sym && !b.Sym {
+		return 1
+	}
+	if !a.Sym {
+		return cmpInt64(a.V, b.V)
+	}
+	for i := 0; i < len(a.Terms) && i < len(b.Terms); i++ {
+		if c := cmpStr(a.Terms[i].VarName, b.Terms[i].VarName); c != 0 {
+			return c
+		}
+		if c := cmpInt64(a.Terms[i].Mul, b.Terms[i].Mul); c != 0 {
+			return c
+		}
+	}
+	if c := cmpInt(len(a.Terms), len(b.Terms)); c != 0 {
+		return c
+	}
+	return cmpInt64(a.Offset, b.Offset)
 }

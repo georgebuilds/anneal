@@ -285,9 +285,16 @@ func chooseCut(root uop.UOp, realize map[uint32]bool) uop.UOp {
 		return uop.UOp{}
 	}
 
-	// For each candidate, compute shed (unique-via-candidate minus 1).
-	scoreOf := make(map[uint32]int)
+	// For each candidate, compute shed (unique-via-candidate minus 1) and
+	// precompute tensor size once over a shared shape cache for root's subgraph.
+	shapeCache := make(map[uint32][]shape.Sint)
+	for _, n := range uop.TopoSort(root) {
+		shapeOfNode(n, shapeCache)
+	}
+	sizeOf := make(map[uint32]int64, len(candidates))
+	scoreOf := make(map[uint32]int, len(candidates))
 	for _, c := range candidates {
+		sizeOf[c.Index()] = candidateSizeFromShape(shapeCache[c.Index()])
 		ablated := collectLeavesWithExtraBoundary(root, realize, c.Index())
 		shed := 0
 		for ld := range candLeaves[c.Index()] {
@@ -307,7 +314,7 @@ func chooseCut(root uop.UOp, realize map[uint32]bool) uop.UOp {
 		if scoreOf[c.Index()] < 1 {
 			continue
 		}
-		if bestIdx == -1 || cutLessTier1(c, candidates[bestIdx], scoreOf) {
+		if bestIdx == -1 || cutLessTier1Sized(c, candidates[bestIdx], scoreOf, sizeOf) {
 			bestIdx = i
 		}
 	}
@@ -322,7 +329,7 @@ func chooseCut(root uop.UOp, realize map[uint32]bool) uop.UOp {
 		if scoreOf[c.Index()] < 1 {
 			continue
 		}
-		if bestIdx == -1 || cutLessTier2(c, candidates[bestIdx], scoreOf) {
+		if bestIdx == -1 || cutLessTier2Sized(c, candidates[bestIdx], scoreOf, sizeOf) {
 			bestIdx = i
 		}
 	}
@@ -345,11 +352,20 @@ func chooseCut(root uop.UOp, realize map[uint32]bool) uop.UOp {
 }
 
 // cutLessTier1 ranks tier-1 candidates: smallest materialised tensor first,
-// then largest shed, then largest leaves(C) (= deepest cut that still fits
-// under cap), then smallest arena index as a stable tiebreaker.
+// then largest shed, then smallest arena index as a stable tiebreaker.
 func cutLessTier1(a, b uop.UOp, scoreOf map[uint32]int) bool {
-	szA := candidateSize(a)
-	szB := candidateSize(b)
+	return cutLessTier1Sized(a, b, scoreOf, nil)
+}
+
+func cutLessTier1Sized(a, b uop.UOp, scoreOf map[uint32]int, sizeOf map[uint32]int64) bool {
+	szA, okA := sizeOf[a.Index()]
+	if !okA {
+		szA = candidateSize(a)
+	}
+	szB, okB := sizeOf[b.Index()]
+	if !okB {
+		szB = candidateSize(b)
+	}
 	if szA != szB {
 		return szA < szB
 	}
@@ -364,13 +380,23 @@ func cutLessTier1(a, b uop.UOp, scoreOf map[uint32]int) bool {
 // cutLessTier2 ranks tier-2 candidates: largest shed first (drains fastest),
 // then smallest size, then smallest index for stability.
 func cutLessTier2(a, b uop.UOp, scoreOf map[uint32]int) bool {
+	return cutLessTier2Sized(a, b, scoreOf, nil)
+}
+
+func cutLessTier2Sized(a, b uop.UOp, scoreOf map[uint32]int, sizeOf map[uint32]int64) bool {
 	sA := scoreOf[a.Index()]
 	sB := scoreOf[b.Index()]
 	if sA != sB {
 		return sA > sB
 	}
-	szA := candidateSize(a)
-	szB := candidateSize(b)
+	szA, okA := sizeOf[a.Index()]
+	if !okA {
+		szA = candidateSize(a)
+	}
+	szB, okB := sizeOf[b.Index()]
+	if !okB {
+		szB = candidateSize(b)
+	}
 	if szA != szB {
 		return szA < szB
 	}
@@ -388,28 +414,30 @@ func candidateSize(u uop.UOp) int64 {
 	for _, n := range topo {
 		shapeOfNode(n, cache)
 	}
-	sh := cache[u.Index()]
+	return candidateSizeFromShape(cache[u.Index()])
+}
+
+func candidateSizeFromShape(sh []shape.Sint) int64 {
 	if sh == nil {
 		return 1
 	}
 	var size int64 = 1
+	const maxCandSize int64 = 1 << 62
 	const symWeight int64 = 1 << 40 // larger than any realistic concrete dim
 	for _, d := range sh {
+		var factor int64
 		if v, ok := d.ConstValue(); ok {
 			if v <= 0 {
 				v = 1
 			}
-			// Guard against int64 overflow.
-			if size > (1<<60)/v {
-				return 1 << 62
-			}
-			size *= v
+			factor = v
 		} else {
-			size *= symWeight
-			if size < 0 {
-				return 1 << 62
-			}
+			factor = symWeight
 		}
+		if size > maxCandSize/factor {
+			return maxCandSize
+		}
+		size *= factor
 	}
 	return size
 }

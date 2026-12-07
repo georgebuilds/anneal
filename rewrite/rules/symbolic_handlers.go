@@ -101,7 +101,11 @@ func hAndZeroInt(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
 }
 
 func hSubSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
-	return constLike(c["node"], int64(0)), true
+	node := c["node"]
+	if node.DType().IsInt() || node.DType().IsBool() {
+		return constLike(node, int64(0)), true
+	}
+	return uop.UOp{}, false
 }
 
 func hXorSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
@@ -109,15 +113,31 @@ func hXorSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
 }
 
 func hModSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
-	return constLike(c["node"], int64(0)), true
+	b := BoundsOf(c["x"])
+	if b.Valid && (b.Min > 0 || b.Max < 0) {
+		return constLike(c["node"], int64(0)), true
+	}
+	return uop.UOp{}, false
 }
 
 func hIDivSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
-	return constLike(c["node"], int64(1)), true
+	b := BoundsOf(c["x"])
+	if b.Valid && (b.Min > 0 || b.Max < 0) {
+		return constLike(c["node"], int64(1)), true
+	}
+	return uop.UOp{}, false
 }
 
 func hCmpSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
 	x := c["x"]
+	return x.Arena().New(uop.OpConst, uop.Dtypes.Bool, nil, false, nil), true
+}
+
+func hCmpNeSelf(c map[string]uop.UOp, _ any) (uop.UOp, bool) {
+	x := c["x"]
+	if x.DType() != nil && x.DType().IsFloat() {
+		return uop.UOp{}, false
+	}
 	return x.Arena().New(uop.OpConst, uop.Dtypes.Bool, nil, false, nil), true
 }
 

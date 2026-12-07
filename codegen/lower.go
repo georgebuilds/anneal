@@ -3,6 +3,7 @@ package codegen
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
 
 	"github.com/georgebuilds/anneal/rewrite/rules"
@@ -462,9 +463,11 @@ func (l *lowerer) lowerSink() []Instr {
 	// arena index) to their params_n slot.
 	l.symSlot = map[uint32]int{}
 	l.symSlotByName = map[string]int{}
-	for i, v := range uop.VariablesOf(sink) {
-		l.symSlot[v.Index()] = i
-		l.symSlotByName[v.Arg().(uop.VarArg).Name] = i
+	for i, name := range kernelSymVarNames(l.item) {
+		l.symSlotByName[name] = i
+	}
+	for _, v := range uop.VariablesOf(sink) {
+		l.symSlot[v.Index()] = l.symSlotByName[v.Arg().(uop.VarArg).Name]
 	}
 
 	// Collect AxisLoop/Workgroup/Local ranges from END.src[1:]. AxisUpcast and
@@ -2172,4 +2175,48 @@ func joinPlus(terms []string) string {
 		s += " + " + t
 	}
 	return s
+}
+
+// kernelSymVarNames returns the sorted, deduplicated union of symbolic variable
+// names referenced by the kernel AST, item.SymVars, and buffer stride metadata.
+// Keeping this ordering identical across schedule, lower, and WGSL rendering
+// ensures static-loop kernels reading symbolic-strided buffers receive consistent
+// params_n slot indices and uniform declarations.
+func kernelSymVarNames(item schedule.ExecItem) []string {
+	seen := make(map[string]bool)
+	if item.Ast.Valid() {
+		for _, v := range uop.VariablesOf(item.Ast) {
+			if va, ok := v.Arg().(uop.VarArg); ok && va.Name != "" {
+				seen[va.Name] = true
+			}
+		}
+	}
+	for _, name := range item.SymVars {
+		if name != "" {
+			seen[name] = true
+		}
+	}
+	for _, b := range item.Bufs {
+		for _, name := range b.SymDimVar {
+			if name != "" {
+				seen[name] = true
+			}
+		}
+		for _, aff := range b.SymDimAffine {
+			for _, term := range aff.Terms {
+				if term.VarName != "" {
+					seen[term.VarName] = true
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(seen))
+	for name := range seen {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
 }
