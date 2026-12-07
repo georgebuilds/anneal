@@ -128,12 +128,12 @@ func tensorFromProto(arena *uop.Arena, tp *onnxpb.TensorProto, device string) (*
 	shape := make([]int64, len(dims))
 	copy(shape, dims)
 
-	// Compute element count.
-	elems := int64(1)
-	for _, d := range shape {
-		elems *= d
+	// Compute element count with int64 overflow and platform size guard.
+	elems, err := checkedONNXElemCount(shape)
+	if err != nil {
+		return nil, fmt.Errorf("onnx: initializer %q: %w", tp.GetName(), err)
 	}
-	data, err := decodeTensorData(tp, int(elems), srcWidth)
+	data, err := decodeTensorData(tp, elems, srcWidth)
 	if err != nil {
 		return nil, fmt.Errorf("onnx: initializer %q: %w", tp.GetName(), err)
 	}
@@ -237,38 +237,49 @@ func decodeTensorData(tp *onnxpb.TensorProto, elems, srcWidth int) ([]float32, e
 		onnxpb.TensorProto_UINT8, onnxpb.TensorProto_UINT16, onnxpb.TensorProto_UINT32,
 		onnxpb.TensorProto_BOOL:
 		// int32_data is the typed field for all of these; raw_data is the
-		// fallback packing.
+		// fallback packing. Integer/bool values are stored bits-in-f32 to
+		// match anneal's SetData / backend storage contract.
 		if len(tp.GetInt32Data()) > 0 {
 			out := make([]float32, len(tp.GetInt32Data()))
 			for i, v := range tp.GetInt32Data() {
-				out[i] = float32(v)
+				switch dt {
+				case onnxpb.TensorProto_BOOL:
+					if v != 0 {
+						out[i] = math.Float32frombits(1)
+					}
+				case onnxpb.TensorProto_UINT8, onnxpb.TensorProto_UINT16, onnxpb.TensorProto_UINT32:
+					out[i] = math.Float32frombits(uint32(v))
+				default:
+					out[i] = math.Float32frombits(uint32(v))
+				}
 			}
-			if elems > 0 && len(out) != elems {
+			if elems >= 0 && len(out) != elems {
 				return nil, fmt.Errorf("int32_data length %d != elem count %d", len(out), elems)
 			}
 			return out, nil
 		}
+		if dt == onnxpb.TensorProto_BOOL {
+			return decodeRawBool(tp.GetRawData(), elems)
+		}
 		return decodeRawIntWidth(tp.GetRawData(), elems, srcWidth, isSignedDType(dt))
 	case onnxpb.TensorProto_UINT64:
 		// Plan §3 int64 policy applied to uint64: downcast to uint32 at decode
-		// time with an explicit overflow trap. Anything > MaxUint32 errors
-		// rather than silently losing precision through the float32 host
-		// representation.
+		// time with an explicit overflow trap, stored lossless bits-in-f32.
 		if len(tp.GetUint64Data()) > 0 {
 			out := make([]float32, len(tp.GetUint64Data()))
 			for i, v := range tp.GetUint64Data() {
 				if v > math.MaxUint32 {
 					return nil, fmt.Errorf("uint64 value %d at index %d overflows uint32 (v1 has no device uint64)", v, i)
 				}
-				out[i] = float32(v)
+				out[i] = math.Float32frombits(uint32(v))
 			}
-			if elems > 0 && len(out) != elems {
+			if elems >= 0 && len(out) != elems {
 				return nil, fmt.Errorf("uint64_data length %d != elem count %d", len(out), elems)
 			}
 			return out, nil
 		}
 		raw := tp.GetRawData()
-		if elems > 0 && len(raw) != elems*8 {
+		if elems >= 0 && len(raw) != elems*8 {
 			return nil, fmt.Errorf("uint64 raw_data length %d != %d", len(raw), elems*8)
 		}
 		out := make([]float32, len(raw)/8)
@@ -277,27 +288,28 @@ func decodeTensorData(tp *onnxpb.TensorProto, elems, srcWidth int) ([]float32, e
 			if v > math.MaxUint32 {
 				return nil, fmt.Errorf("uint64 value %d at index %d overflows uint32 (v1 has no device uint64)", v, i)
 			}
-			out[i] = float32(v)
+			out[i] = math.Float32frombits(uint32(v))
 		}
 		return out, nil
 	case onnxpb.TensorProto_INT64:
 		// Plan §3 int64 policy: downcast to i32 at decode time with an
-		// explicit overflow trap.
+		// explicit overflow trap, stored lossless bits-in-f32.
 		if len(tp.GetInt64Data()) > 0 {
 			out := make([]float32, len(tp.GetInt64Data()))
 			for i, v := range tp.GetInt64Data() {
 				if v < math.MinInt32 || v > math.MaxInt32 {
 					return nil, fmt.Errorf("int64 value %d at index %d overflows int32 (v1 has no device int64)", v, i)
 				}
-				out[i] = float32(v)
+				i32 := int32(v)
+				out[i] = math.Float32frombits(uint32(i32))
 			}
-			if elems > 0 && len(out) != elems {
+			if elems >= 0 && len(out) != elems {
 				return nil, fmt.Errorf("int64_data length %d != elem count %d", len(out), elems)
 			}
 			return out, nil
 		}
 		raw := tp.GetRawData()
-		if elems > 0 && len(raw) != elems*8 {
+		if elems >= 0 && len(raw) != elems*8 {
 			return nil, fmt.Errorf("int64 raw_data length %d != %d", len(raw), elems*8)
 		}
 		out := make([]float32, len(raw)/8)
@@ -306,7 +318,8 @@ func decodeTensorData(tp *onnxpb.TensorProto, elems, srcWidth int) ([]float32, e
 			if v < math.MinInt32 || v > math.MaxInt32 {
 				return nil, fmt.Errorf("int64 value %d at index %d overflows int32 (v1 has no device int64)", v, i)
 			}
-			out[i] = float32(v)
+			i32 := int32(v)
+			out[i] = math.Float32frombits(uint32(i32))
 		}
 		return out, nil
 	}
@@ -314,7 +327,7 @@ func decodeTensorData(tp *onnxpb.TensorProto, elems, srcWidth int) ([]float32, e
 }
 
 func copyFloat32(src []float32, elems int) ([]float32, error) {
-	if elems > 0 && len(src) != elems {
+	if elems >= 0 && len(src) != elems {
 		return nil, fmt.Errorf("float_data length %d != elem count %d", len(src), elems)
 	}
 	out := make([]float32, len(src))
@@ -323,7 +336,7 @@ func copyFloat32(src []float32, elems int) ([]float32, error) {
 }
 
 func decodeRawFloat32(raw []byte, elems int) ([]float32, error) {
-	if elems > 0 && len(raw) != elems*4 {
+	if elems >= 0 && len(raw) != elems*4 {
 		return nil, fmt.Errorf("float raw_data length %d != %d", len(raw), elems*4)
 	}
 	out := make([]float32, len(raw)/4)
@@ -335,7 +348,7 @@ func decodeRawFloat32(raw []byte, elems int) ([]float32, error) {
 }
 
 func decodeRawFloat64ToFloat32(raw []byte, elems int) ([]float32, error) {
-	if elems > 0 && len(raw) != elems*8 {
+	if elems >= 0 && len(raw) != elems*8 {
 		return nil, fmt.Errorf("double raw_data length %d != %d", len(raw), elems*8)
 	}
 	out := make([]float32, len(raw)/8)
@@ -347,7 +360,7 @@ func decodeRawFloat64ToFloat32(raw []byte, elems int) ([]float32, error) {
 }
 
 func decodeRawFloat16(raw []byte, elems int) ([]float32, error) {
-	if elems > 0 && len(raw) != elems*2 {
+	if elems >= 0 && len(raw) != elems*2 {
 		return nil, fmt.Errorf("float16 raw_data length %d != %d", len(raw), elems*2)
 	}
 	out := make([]float32, len(raw)/2)
@@ -359,7 +372,7 @@ func decodeRawFloat16(raw []byte, elems int) ([]float32, error) {
 }
 
 func decodeRawBFloat16(raw []byte, elems int) ([]float32, error) {
-	if elems > 0 && len(raw) != elems*2 {
+	if elems >= 0 && len(raw) != elems*2 {
 		return nil, fmt.Errorf("bfloat16 raw_data length %d != %d", len(raw), elems*2)
 	}
 	out := make([]float32, len(raw)/2)
@@ -370,13 +383,26 @@ func decodeRawBFloat16(raw []byte, elems int) ([]float32, error) {
 	return out, nil
 }
 
-// decodeRawIntWidth handles INT8/INT16/INT32/UINT8/UINT16/UINT32/BOOL packed
+func decodeRawBool(raw []byte, elems int) ([]float32, error) {
+	if elems >= 0 && len(raw) != elems {
+		return nil, fmt.Errorf("bool raw_data length %d != %d", len(raw), elems)
+	}
+	out := make([]float32, len(raw))
+	for i, b := range raw {
+		if b != 0 {
+			out[i] = math.Float32frombits(1)
+		}
+	}
+	return out, nil
+}
+
+// decodeRawIntWidth handles INT8/INT16/INT32/UINT8/UINT16/UINT32 packed
 // in raw_data. width is the source element width in bytes (1/2/4).
 func decodeRawIntWidth(raw []byte, elems, width int, signed bool) ([]float32, error) {
 	if width <= 0 {
 		return nil, fmt.Errorf("invalid src width %d", width)
 	}
-	if elems > 0 && len(raw) != elems*width {
+	if elems >= 0 && len(raw) != elems*width {
 		return nil, fmt.Errorf("int%d raw_data length %d != %d", width*8, len(raw), elems*width)
 	}
 	out := make([]float32, len(raw)/width)
@@ -385,33 +411,77 @@ func decodeRawIntWidth(raw []byte, elems, width int, signed bool) ([]float32, er
 		for i := range out {
 			b := raw[i]
 			if signed {
-				out[i] = float32(int8(b))
+				v := int32(int8(b))
+				out[i] = math.Float32frombits(uint32(v))
 			} else {
-				out[i] = float32(b)
+				out[i] = math.Float32frombits(uint32(b))
 			}
 		}
 	case 2:
 		for i := range out {
 			u := binary.LittleEndian.Uint16(raw[i*2:])
 			if signed {
-				out[i] = float32(int16(u))
+				v := int32(int16(u))
+				out[i] = math.Float32frombits(uint32(v))
 			} else {
-				out[i] = float32(u)
+				out[i] = math.Float32frombits(uint32(u))
 			}
 		}
 	case 4:
 		for i := range out {
 			u := binary.LittleEndian.Uint32(raw[i*4:])
-			if signed {
-				out[i] = float32(int32(u))
-			} else {
-				out[i] = float32(u)
-			}
+			out[i] = math.Float32frombits(u)
 		}
 	default:
 		return nil, fmt.Errorf("unhandled int width %d", width)
 	}
 	return out, nil
+}
+
+const maxONNXInitElems = 1 << 28
+
+func checkedONNXElemCount(shape []int64) (int, error) {
+	elems := int64(1)
+	for _, d := range shape {
+		if d < 0 {
+			return 0, fmt.Errorf("negative dim %d", d)
+		}
+		prod, ok := uop.MulInt64Checked(elems, d)
+		if !ok || prod > maxONNXInitElems {
+			return 0, fmt.Errorf("shape %v exceeds maximum supported element count (%d)", shape, maxONNXInitElems)
+		}
+		elems = prod
+	}
+	return int(elems), nil
+}
+
+// decodeLeafScalarToInt64 recovers the integer value stored bits-in-f32 in an
+// integer or bool leaf tensor's host data slice.
+func decodeLeafScalarToInt64(dt *uop.DType, f float32) int64 {
+	if dt == nil {
+		return int64(f)
+	}
+	if dt.IsBool() {
+		if math.Float32bits(f) != 0 {
+			return 1
+		}
+		return 0
+	}
+	if dt.IsInt() {
+		bits := math.Float32bits(f)
+		if dt.IsUnsigned() {
+			return int64(bits)
+		}
+		return int64(int32(bits))
+	}
+	return int64(f)
+}
+
+func decodeLeafScalarToFloat64(dt *uop.DType, f float32) float64 {
+	if dt != nil && (dt.IsInt() || dt.IsBool()) {
+		return float64(decodeLeafScalarToInt64(dt, f))
+	}
+	return float64(f)
 }
 
 func isSignedDType(dt onnxpb.TensorProto_DataType) bool {
@@ -467,47 +537,55 @@ func bfloat16Bits(b uint16) float32 {
 // structural identity, not by load position.
 func initializerHashKey(tp *onnxpb.TensorProto) [32]byte {
 	h := sha256.New()
-	// Dtype.
 	var b [8]byte
+	writeLen := func(n int) {
+		binary.LittleEndian.PutUint64(b[:8], uint64(n))
+		h.Write(b[:8])
+	}
+	// Dtype.
 	binary.LittleEndian.PutUint32(b[:4], uint32(tp.GetDataType()))
 	h.Write(b[:4])
-	// Dims.
-	for _, d := range tp.GetDims() {
+	// Dims (length-prefixed).
+	dims := tp.GetDims()
+	writeLen(len(dims))
+	for _, d := range dims {
 		binary.LittleEndian.PutUint64(b[:8], uint64(d))
 		h.Write(b[:8])
 	}
-	// Raw payload. We hash every typed field too so that two equivalent
-	// initializers expressed via different storage paths still alias.
-	h.Write(tp.GetRawData())
-	if fd := tp.GetFloatData(); len(fd) > 0 {
-		for _, v := range fd {
-			binary.LittleEndian.PutUint32(b[:4], math.Float32bits(v))
-			h.Write(b[:4])
-		}
+	// Raw and typed payloads (each length-prefixed so variable-length fields cannot collide).
+	raw := tp.GetRawData()
+	writeLen(len(raw))
+	h.Write(raw)
+
+	fd := tp.GetFloatData()
+	writeLen(len(fd))
+	for _, v := range fd {
+		binary.LittleEndian.PutUint32(b[:4], math.Float32bits(v))
+		h.Write(b[:4])
 	}
-	if id := tp.GetInt32Data(); len(id) > 0 {
-		for _, v := range id {
-			binary.LittleEndian.PutUint32(b[:4], uint32(v))
-			h.Write(b[:4])
-		}
+	id32 := tp.GetInt32Data()
+	writeLen(len(id32))
+	for _, v := range id32 {
+		binary.LittleEndian.PutUint32(b[:4], uint32(v))
+		h.Write(b[:4])
 	}
-	if id := tp.GetInt64Data(); len(id) > 0 {
-		for _, v := range id {
-			binary.LittleEndian.PutUint64(b[:8], uint64(v))
-			h.Write(b[:8])
-		}
+	id64 := tp.GetInt64Data()
+	writeLen(len(id64))
+	for _, v := range id64 {
+		binary.LittleEndian.PutUint64(b[:8], uint64(v))
+		h.Write(b[:8])
 	}
-	if dd := tp.GetDoubleData(); len(dd) > 0 {
-		for _, v := range dd {
-			binary.LittleEndian.PutUint64(b[:8], math.Float64bits(v))
-			h.Write(b[:8])
-		}
+	dd := tp.GetDoubleData()
+	writeLen(len(dd))
+	for _, v := range dd {
+		binary.LittleEndian.PutUint64(b[:8], math.Float64bits(v))
+		h.Write(b[:8])
 	}
-	if ud := tp.GetUint64Data(); len(ud) > 0 {
-		for _, v := range ud {
-			binary.LittleEndian.PutUint64(b[:8], v)
-			h.Write(b[:8])
-		}
+	ud := tp.GetUint64Data()
+	writeLen(len(ud))
+	for _, v := range ud {
+		binary.LittleEndian.PutUint64(b[:8], v)
+		h.Write(b[:8])
 	}
 	var out [32]byte
 	copy(out[:], h.Sum(nil))

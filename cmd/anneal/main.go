@@ -182,8 +182,9 @@ examples:
 	case "web":
 		fmt.Print(`usage: anneal web [addr]
 
-serve the local anneal studio in a browser. defaults to :3001 if no addr is
-passed; use :0 to auto-allocate a port (the chosen port is printed at startup).
+serve the local anneal studio in a browser. defaults to 127.0.0.1:3001 if no
+addr is passed; use 127.0.0.1:0 to auto-allocate a port (the chosen port is
+printed at startup).
 the studio is a single-binary static surface: routing, theme, keyboard, and the
 worker scaffolding land in this foundation step. live views land in subsequent
 W steps.
@@ -194,7 +195,7 @@ W steps.
 		fmt.Print(`usage: anneal viz
 
 open the static UOp graph visualizer in a browser. starts an HTTP server on
-:3000 and serves the forward + backward graph for mlp and conv examples.
+127.0.0.1:3000 and serves the forward + backward graph for mlp and conv examples.
 for in-browser compilation (WASM dogfood), build anneal.wasm first:
 
   GOOS=js GOARCH=wasm go build -o viz/static/anneal.wasm ./viz/wasm/

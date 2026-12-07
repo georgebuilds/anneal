@@ -186,12 +186,21 @@ func LoadTensors(path string) (map[string]Entry, error) {
 	defer func() { _ = f.Close() }()
 
 	// 8-byte little-endian u64: header byte length.
+	const maxHeaderBytes = 100 << 20
 	var hLen uint64
 	if err := binary.Read(f, binary.LittleEndian, &hLen); err != nil {
 		return nil, fmt.Errorf("safetensors: read header length: %w", err)
 	}
+	if hLen > maxHeaderBytes {
+		return nil, fmt.Errorf("safetensors: header length %d exceeds maximum %d", hLen, maxHeaderBytes)
+	}
+	if fi, stErr := f.Stat(); stErr == nil && fi.Mode().IsRegular() {
+		if fi.Size() < 8 || hLen > uint64(fi.Size()-8) {
+			return nil, fmt.Errorf("safetensors: header length %d exceeds file size %d", hLen, fi.Size())
+		}
+	}
 
-	hdrBytes := make([]byte, hLen)
+	hdrBytes := make([]byte, int(hLen))
 	if _, err := io.ReadFull(f, hdrBytes); err != nil {
 		return nil, fmt.Errorf("safetensors: read header (%d bytes): %w", hLen, err)
 	}
@@ -202,37 +211,19 @@ func LoadTensors(path string) (map[string]Entry, error) {
 		return nil, fmt.Errorf("safetensors: read data: %w", err)
 	}
 
-	// Parse JSON using raw messages so "__metadata__" (different shape) is handled.
-	var rawHdr map[string]json.RawMessage
-	if err := json.Unmarshal(hdrBytes, &rawHdr); err != nil {
-		return nil, fmt.Errorf("safetensors: parse header JSON: %w", err)
+	entries, err := parseAndValidateHeader(hdrBytes, len(dataBuf))
+	if err != nil {
+		return nil, err
 	}
 
-	type tensorEntry struct {
-		DType       string   `json:"dtype"`
-		Shape       []int64  `json:"shape"`
-		DataOffsets [2]int64 `json:"data_offsets"`
-	}
-
-	out := make(map[string]Entry, len(rawHdr))
-	for name, raw := range rawHdr {
-		if name == "__metadata__" {
-			continue
-		}
-		var te tensorEntry
-		if err := json.Unmarshal(raw, &te); err != nil {
-			return nil, fmt.Errorf("safetensors: parse entry %q: %w", name, err)
-		}
+	out := make(map[string]Entry, len(entries))
+	for _, te := range entries {
 		start, end := te.DataOffsets[0], te.DataOffsets[1]
-		if start < 0 || end > int64(len(dataBuf)) || start > end {
-			return nil, fmt.Errorf("safetensors: tensor %q data_offsets [%d,%d] out of range (data buffer is %d bytes)",
-				name, start, end, len(dataBuf))
-		}
-		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, name)
+		f32, err := decodeToFloat32(dataBuf[start:end], te.DType, te.Shape, te.Name)
 		if err != nil {
 			return nil, err
 		}
-		out[name] = Entry{Data: f32, Shape: te.Shape}
+		out[te.Name] = Entry{Data: f32, Shape: te.Shape}
 	}
 	return out, nil
 }
@@ -242,19 +233,29 @@ func LoadTensors(path string) (map[string]Entry, error) {
 // decodeToFloat32 converts a raw safetensors byte slice to []float32.
 // Applies the same dtype policy as tensor/npy.
 func decodeToFloat32(raw []byte, dtype string, shape []int64, name string) ([]float32, error) {
-	nElems := 1
-	for _, s := range shape {
-		nElems *= int(s)
-	}
-
 	iSize, err := dtypeItemSize(dtype)
 	if err != nil {
 		return nil, fmt.Errorf("safetensors: tensor %q: %w", name, err)
 	}
-	if len(raw) != nElems*iSize {
-		return nil, fmt.Errorf("safetensors: tensor %q: dtype %s shape %v expects %d bytes, got %d",
-			name, dtype, shape, nElems*iSize, len(raw))
+	var nElems64 int64 = 1
+	for _, s := range shape {
+		if s < 0 {
+			return nil, fmt.Errorf("safetensors: tensor %q: negative dimension %d in shape %v", name, s, shape)
+		}
+		if s > 0 && nElems64 > math.MaxInt64/s {
+			return nil, fmt.Errorf("safetensors: tensor %q: shape %v overflows element count", name, shape)
+		}
+		nElems64 *= s
 	}
+	if nElems64 > math.MaxInt64/int64(iSize) {
+		return nil, fmt.Errorf("safetensors: tensor %q: byte size overflows", name)
+	}
+	expectedBytes := nElems64 * int64(iSize)
+	if int64(len(raw)) != expectedBytes {
+		return nil, fmt.Errorf("safetensors: tensor %q: dtype %s shape %v expects %d bytes, got %d",
+			name, dtype, shape, expectedBytes, len(raw))
+	}
+	nElems := int(nElems64)
 
 	out := make([]float32, nElems)
 	switch dtype {

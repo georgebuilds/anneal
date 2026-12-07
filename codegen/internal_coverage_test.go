@@ -42,7 +42,7 @@ func TestAluExprAllOps(t *testing.T) {
 		{uop.OpCmpEq, "(a == b)"},
 		{uop.OpPow, "pow(a, b)"},
 		{uop.OpWhere, "select(c, b, a)"},
-		{uop.OpMulAcc, "(a + (b * c))"},
+		{uop.OpMulAcc, "((a * b) + c)"},
 	}
 	for _, c := range cases {
 		if got := aluExpr(c.op, a, uop.Dtypes.Float32); got != c.want {

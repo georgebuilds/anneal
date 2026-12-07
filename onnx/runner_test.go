@@ -251,11 +251,11 @@ func TestImportIntInitializers(t *testing.T) {
 		name  string
 		dtype *uop.DType
 		shape []int64
-		vals  []float32
+		vals  []int64
 	}{
-		{"i8", uop.Dtypes.Int8, []int64{4}, []float32{-1, 0, 1, 127}},
-		{"i16", uop.Dtypes.Int16, []int64{3}, []float32{-32768, 0, 32767}},
-		{"i32", uop.Dtypes.Int32, []int64{2}, []float32{-100, 100}},
+		{"i8", uop.Dtypes.Int8, []int64{4}, []int64{-1, 0, 1, 127}},
+		{"i16", uop.Dtypes.Int16, []int64{3}, []int64{-32768, 0, 32767}},
+		{"i32", uop.Dtypes.Int32, []int64{2}, []int64{-100, 100}},
 	}
 	for _, c := range cases {
 		v, ok := r.Initializers()[c.name]
@@ -270,8 +270,8 @@ func TestImportIntInitializers(t *testing.T) {
 		if !shapeEq(tw.Shape(), c.shape) {
 			t.Errorf("%s: shape=%v, want %v", c.name, tw.Shape(), c.shape)
 		}
-		if !float32SliceEq(tw.Data(), c.vals) {
-			t.Errorf("%s: data=%v, want %v", c.name, tw.Data(), c.vals)
+		if got := decodeIntsForTest(tw); !int64SliceEq(got, c.vals) {
+			t.Errorf("%s: data=%v, want %v", c.name, got, c.vals)
 		}
 	}
 }

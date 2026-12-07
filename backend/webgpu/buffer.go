@@ -20,10 +20,18 @@ import (
 // public calls through d.onGPU; collaborator methods like these assume they
 // already run there.
 type deviceBuffer struct {
-	dev   *Device // for queue access and Poll on Read
-	buf   *wgpu.Buffer
-	elems int64
-	dt    *uop.DType
+	dev      *Device // for queue access and Poll on Read
+	buf      *wgpu.Buffer
+	elems    int64
+	dt       *uop.DType
+	byteSize uint64
+}
+
+func (b *deviceBuffer) boundByteSize() uint64 {
+	if b.byteSize > 0 {
+		return b.byteSize
+	}
+	return bufferByteSize(b.elems, b.dt)
 }
 
 // Size returns the element count this buffer was sized to hold.

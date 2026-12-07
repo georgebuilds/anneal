@@ -51,6 +51,9 @@ func asBool(v any) (bool, bool) {
 
 // floorDiv computes Python-style floor division (rounds toward −∞).
 func floorDiv(a, b int64) int64 {
+	if a == math.MinInt64 && b == -1 {
+		return math.MinInt64
+	}
 	q := a / b
 	// When signs differ and there is a remainder, floor is one below truncation.
 	if (a^b) < 0 && q*b != a {
@@ -61,6 +64,9 @@ func floorDiv(a, b int64) int64 {
 
 // floorMod computes Python-style floor modulo (result has the sign of b).
 func floorMod(a, b int64) int64 {
+	if b == -1 || b == 1 {
+		return 0
+	}
 	r := a % b
 	if r != 0 && (r^b) < 0 {
 		r += b
@@ -283,9 +289,17 @@ func execALUInt(op uop.Op, vals []any) (any, bool) {
 		}
 		return b, true
 	case uop.OpShl:
-		return get(0) << uint(get(1)), true
+		sh := get(1)
+		if sh < 0 {
+			return nil, false
+		}
+		return get(0) << uint(sh), true
 	case uop.OpShr:
-		return get(0) >> uint(get(1)), true
+		sh := get(1)
+		if sh < 0 {
+			return nil, false
+		}
+		return get(0) >> uint(sh), true
 	case uop.OpXor:
 		return get(0) ^ get(1), true
 	case uop.OpOr:

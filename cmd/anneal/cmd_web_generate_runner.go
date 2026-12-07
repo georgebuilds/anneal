@@ -64,6 +64,13 @@ func runGenerateNative(
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 
+	nativeExecMu.Lock()
+	defer nativeExecMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	nd, err := openNativeGenerateDevice()
 	if err != nil {
 		emit(tui.TokenSnapshot{
@@ -75,8 +82,9 @@ func runGenerateNative(
 	}
 	defer nd.close()
 
+	prevExec := tensor.DefaultExecutor
 	tensor.DefaultExecutor = nd.exec
-	defer func() { tensor.DefaultExecutor = nil }()
+	defer func() { tensor.DefaultExecutor = prevExec }()
 
 	startWall := time.Now()
 

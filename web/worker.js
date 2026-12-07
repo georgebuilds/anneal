@@ -20,6 +20,7 @@ self.importScripts('/static/wasm_exec.js');
 // ── boot WASM ─────────────────────────────────────────────────────────────
 
 let wasmReady = false;
+let wasmBootError = null;
 let wasmReadyResolve;
 const wasmReadyPromise = new Promise((res) => { wasmReadyResolve = res; });
 
@@ -39,11 +40,12 @@ const wasmReadyPromise = new Promise((res) => { wasmReadyResolve = res; });
   } catch (e) {
     // Surface the boot failure to the main thread. Subsequent calls will
     // reject with the same error.
+    wasmBootError = 'wasm boot failed: ' + (e && e.message ? e.message : String(e));
     wasmReadyResolve();
     self.postMessage({
       id: 0,
       ok: false,
-      error: 'wasm boot failed: ' + (e && e.message ? e.message : String(e)),
+      error: wasmBootError,
     });
   }
 })();
@@ -58,7 +60,14 @@ self.onmessage = async (ev) => {
   }
   // Wait for WASM boot before dispatching the first call.
   if (!wasmReady) await wasmReadyPromise;
+  if (wasmBootError) {
+    self.postMessage({ id, ok: false, error: wasmBootError });
+    return;
+  }
   try {
+    if (!fn.startsWith('anneal') || !Object.prototype.hasOwnProperty.call(self, fn)) {
+      throw new Error('unknown RPC function: ' + fn);
+    }
     const handler = self[fn];
     if (typeof handler !== 'function') {
       throw new Error('unknown RPC function: ' + fn);

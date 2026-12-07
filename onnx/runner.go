@@ -187,20 +187,21 @@ func Import(modelBytes []byte, arena *uop.Arena, device string, opts ...ImportOp
 	}
 	internCache := make(map[[32]byte]internEntry)
 	for _, tp := range r.graph.GetInitializer() {
+		if r.structureOnly {
+			// Skip payload hashing and materialisation completely in structure-only mode.
+			t, terr := structureOnlyLeafFromProto(arena, tp, device)
+			if terr != nil {
+				return nil, terr
+			}
+			r.initializers[tp.GetName()] = Device(t)
+			continue
+		}
 		key := initializerHashKey(tp)
 		if hit, ok := internCache[key]; ok {
 			r.initializers[tp.GetName()] = hit.v
 			continue
 		}
-		var (
-			t    *tensor.Tensor
-			terr error
-		)
-		if r.structureOnly {
-			t, terr = structureOnlyLeafFromProto(arena, tp, device)
-		} else {
-			t, terr = tensorFromProto(arena, tp, device)
-		}
+		t, terr := tensorFromProto(arena, tp, device)
 		if terr != nil {
 			return nil, terr
 		}

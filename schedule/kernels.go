@@ -275,17 +275,40 @@ func bufSize(bufNode uop.UOp) int64 {
 // at lower time (uop.VariablesOf is used by both sites). Returns nil if the
 // kernel has no symbolic ranges.
 func symVarsFromKernel(ast uop.UOp) []string {
-	if !ast.Valid() {
+	return symVarsFromKernelAndBufs(ast, nil)
+}
+
+func symVarsFromKernelAndBufs(ast uop.UOp, bufs []Buffer) []string {
+	seen := make(map[string]bool)
+	if ast.Valid() {
+		for _, v := range uop.VariablesOf(ast) {
+			if va, ok := v.Arg().(uop.VarArg); ok && va.Name != "" {
+				seen[va.Name] = true
+			}
+		}
+	}
+	for _, b := range bufs {
+		for _, name := range b.SymDimVar {
+			if name != "" {
+				seen[name] = true
+			}
+		}
+		for _, aff := range b.SymDimAffine {
+			for _, term := range aff.Terms {
+				if term.VarName != "" {
+					seen[term.VarName] = true
+				}
+			}
+		}
+	}
+	if len(seen) == 0 {
 		return nil
 	}
-	vars := uop.VariablesOf(ast)
-	if len(vars) == 0 {
-		return nil
+	out := make([]string, 0, len(seen))
+	for name := range seen {
+		out = append(out, name)
 	}
-	out := make([]string, len(vars))
-	for i, v := range vars {
-		out[i] = v.Arg().(uop.VarArg).Name
-	}
+	sort.Strings(out)
 	return out
 }
 
@@ -317,7 +340,7 @@ func linearToSchedule(ordered []uop.UOp) []ExecItem {
 		items[i] = ExecItem{
 			Ast:     ast,
 			Bufs:    bufs,
-			SymVars: symVarsFromKernel(ast),
+			SymVars: symVarsFromKernelAndBufs(ast, bufs),
 		}
 	}
 	return items
@@ -447,10 +470,12 @@ func memoryPlan(items []ExecItem) []ExecItem {
 	}
 
 	// doNotAlias: buffers that are outputs (in writtenAt) but never read as
-	// input (final outputs). They must not be aliased.
+	// input (final outputs), plus image-storage buffers (vec4<f32> layout cannot
+	// safely alias 4-byte scalar storage slots).
 	doNotAlias := make(map[uint32]bool)
-	for id := range writtenAt {
-		if !readByAny[id] {
+	for id, first := range writtenAt {
+		outDT := items[first].Bufs[0].DType
+		if !readByAny[id] || (outDT != nil && outDT.IsImage()) {
 			doNotAlias[id] = true
 		}
 	}

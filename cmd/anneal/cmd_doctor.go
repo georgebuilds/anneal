@@ -43,7 +43,20 @@ func doctorCmdW(args []string, w io.Writer) int {
 		fmt.Fprintln(w, err)
 		return 1
 	}
-	_ = flags
+
+	switch flags.device {
+	case "", "webgpu":
+		// fall through to WebGPU probe below
+	case "cpu":
+		fmt.Fprintf(w, "device: cpu (pure Go interpreter)\n")
+		fmt.Fprintf(w, "backend: cpu\n")
+		fmt.Fprintf(w, "shader-f16: NO\n")
+		fmt.Fprintf(w, "status: %s\n", bold("ready"))
+		return 0
+	default:
+		fmt.Fprintf(w, "unsupported --device %q; choose webgpu or cpu\n", flags.device)
+		return 1
+	}
 
 	probe, err := doctorProbeFn()
 	if err != nil {

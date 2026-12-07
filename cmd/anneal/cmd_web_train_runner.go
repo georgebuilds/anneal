@@ -12,6 +12,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 	"time"
 
 	"github.com/georgebuilds/anneal/backend"
@@ -29,6 +30,11 @@ type nativeTrainDevice struct {
 	exec        backend.Executor
 	close       func()
 }
+
+// nativeExecMu serializes native WebGPU / CPU runs across /sse/train and
+// /sse/generate so overlapping SSE requests do not race on or overwrite
+// the process-global tensor.DefaultExecutor pointer.
+var nativeExecMu sync.Mutex
 
 // openNativeTrainDevice is the seam that opens the device the web trainer
 // runs on. Production opens WebGPU; tests substitute a CPU device so the full
@@ -74,6 +80,13 @@ func runTrainNative(ctx context.Context, model string, steps int, snap func(tui.
 		return err
 	}
 
+	nativeExecMu.Lock()
+	defer nativeExecMu.Unlock()
+
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
 	nd, err := openNativeTrainDevice()
 	if err != nil {
 		snap(tui.Snapshot{
@@ -84,8 +97,9 @@ func runTrainNative(ctx context.Context, model string, steps int, snap func(tui.
 	}
 	defer nd.close()
 
+	prevExec := tensor.DefaultExecutor
 	tensor.DefaultExecutor = nd.exec
-	defer func() { tensor.DefaultExecutor = nil }()
+	defer func() { tensor.DefaultExecutor = prevExec }()
 
 	adapterName := nd.adapterName
 	backendName := detectBackend()

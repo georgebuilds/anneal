@@ -158,7 +158,7 @@ func buildSymbolicV0() *rewrite.PatternMatcher {
 	}
 	cmpNeSelf := rewrite.Rule{
 		Pat: rewrite.Pat(uop.OpCmpNe).WithSrc(w().WithName("x"), w().WithName("x")),
-		Fn:  hCmpSelf,
+		Fn:  hCmpNeSelf,
 	}
 
 	// ── 7. Idempotent: x op x → x  (OR, AND, MAX) ────────────────────────────

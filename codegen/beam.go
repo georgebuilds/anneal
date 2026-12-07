@@ -605,6 +605,7 @@ func BeamApplyToItems(items []schedule.ExecItem, exec backend.Executor, bench ba
 		optedItem.WGSL = rendered.WGSL
 		optedItem.LocalSize = rendered.LocalSize
 		optedItem.WorkgroupCount = rendered.WorkgroupCount
+		optedItem.SymDispatch = rendered.SymDispatch
 		result[i] = optedItem
 	}
 	return result

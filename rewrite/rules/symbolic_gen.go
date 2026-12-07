@@ -554,14 +554,14 @@ func genMatchCmpNe(u uop.UOp, ctx any) (uop.UOp, bool) {
 			}
 		}
 	}
-	// Rule line 72: => hCmpSelf
+	// Rule line 72: => hCmpNeSelf
 	if u.NSrc() == 2 {
 		_s0 := u.Src(0)
 		_cap_x := _s0
 		_s1 := u.Src(1)
 		if _s1 == _cap_x {
 			_caps := map[string]uop.UOp{"x": _cap_x}
-			if _r, _ok := hCmpSelf(_caps, ctx); _ok {
+			if _r, _ok := hCmpNeSelf(_caps, ctx); _ok {
 				return _r, true
 			}
 		}

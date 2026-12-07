@@ -27,13 +27,20 @@ import (
 
 // BeginRealizeScope arms the cache for the NEXT Run, scoped by (scopeID,
 // scopeGen). The realize layer calls this just before Run when stateful realize
-// is enabled. The real free-on-scope-change runs inside the Run on the GPU-owner
-// goroutine (beginScopeLocked); here we only record intent. The jobs-channel send
-// that Run performs is the happens-before barrier for these writes.
+// is enabled. Writes funnel through the GPU-owner goroutine when the device loop
+// is running so concurrent callers cannot data-race on realizeOn / pendingScope*.
 func (d *Device) BeginRealizeScope(scopeID, scopeGen uint64) {
-	d.pendingScopeID = scopeID
-	d.pendingScopeGen = scopeGen
-	d.realizeOn = true
+	set := func() error {
+		d.pendingScopeID = scopeID
+		d.pendingScopeGen = scopeGen
+		d.realizeOn = true
+		return nil
+	}
+	if d.jobs != nil {
+		_ = d.onGPU(set)
+		return
+	}
+	_ = set()
 }
 
 // beginScopeLocked, run at the start of a stateful Run on the GPU-owner
@@ -74,13 +81,17 @@ func (d *Device) freeRealizeCacheLocked() {
 // survives alloc.Reset() and is freed on the next scope change.
 func (d *Device) allocCachedIntermediateLocked(elems int64, dt *uop.DType, label string) (*deviceBuffer, error) {
 	const slotElemBytes uint64 = 4
+	byteSize := uint64(elems) * slotElemBytes
+	if minBytes := bufferByteSize(elems, dt); minBytes > byteSize {
+		byteSize = minBytes
+	}
 	buf, err := d.device.CreateBuffer(&wgpu.BufferDescriptor{
 		Label: label,
 		Usage: gputypes.BufferUsageStorage | gputypes.BufferUsageCopySrc | gputypes.BufferUsageCopyDst,
-		Size:  uint64(elems) * slotElemBytes,
+		Size:  byteSize,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("webgpu: alloc cached intermediate %q: %w", label, err)
 	}
-	return &deviceBuffer{dev: d, buf: buf, elems: elems, dt: dt}, nil
+	return &deviceBuffer{dev: d, buf: buf, elems: elems, dt: dt, byteSize: byteSize}, nil
 }

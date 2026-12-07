@@ -39,6 +39,7 @@
      in the brand metaphor (fused kernel boundary, see DESIGN.md §1). */
   --focus-ring:    #F2C57C;
   --focus-ring-2:  #14110F; /* inner halo */
+  --font-mono:     'JetBrains Mono', 'Commit Mono', 'IBM Plex Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* ── light theme (DESIGN.md §1.2) ────────────────────────────────────────── */
@@ -101,7 +102,7 @@ html { font-size: 100%; } /* honour user font-size; rem-based sizing below */
 body {
   background: var(--bg);
   color: var(--text);
-  font-family: 'JetBrains Mono', 'Commit Mono', 'IBM Plex Mono', ui-monospace, monospace;
+  font-family: var(--font-mono);
   /* 0.8125rem ≈ 13px at default 16px root; resizes with the user setting. */
   font-size: 0.8125rem;
   line-height: 1.5;
@@ -351,7 +352,7 @@ main {
 .view { display: none; padding: 20px 28px 32px; }
 .view.active { display: block; }
 .view h1 {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-mono);
   font-size: 1.125rem;
   font-weight: 600;
   margin: 0 0 4px;
@@ -386,7 +387,7 @@ main {
   margin-bottom: 22px;
 }
 .hero-quote {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-mono);
   font-size: 1.375rem;
   font-weight: 500;
   letter-spacing: -0.015em;
@@ -587,7 +588,7 @@ main {
   margin-bottom: 0.5rem;
 }
 .kbd-help-head h2 {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-mono);
   font-size: 1rem;
   font-weight: 600;
   margin: 0;
@@ -1565,7 +1566,7 @@ main {
   padding-right: 4px;
 }
 .explain-header h2 {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-mono);
   font-size: 1rem;
   font-weight: 600;
   margin: 0;
@@ -1578,7 +1579,7 @@ main {
   line-height: 1.5;
 }
 .explain-detail h3 {
-  font-family: 'Inter', system-ui, sans-serif;
+  font-family: var(--font-mono);
   font-size: 0.8125rem;
   font-weight: 600;
   letter-spacing: 0.02em;

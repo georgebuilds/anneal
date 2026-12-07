@@ -32,6 +32,14 @@ import (
 // All Metal work funnels onto the GPU-owner goroutine (see open.go threading model).
 func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
 	if len(items) == 0 {
+		if d.jobs != nil {
+			_ = d.onGPU(func() error {
+				d.realizeOn = false
+				return nil
+			})
+		} else {
+			d.realizeOn = false
+		}
 		return nil, nil
 	}
 	var outputs map[uint32][]float32
@@ -46,6 +54,10 @@ func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (ma
 // runLocked is Run's body; assumes it is already executing on the GPU-owner
 // goroutine and must not call onGPU.
 func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
+	// Always disarm the one-shot realizeOn flag on exit, even if shader-f16
+	// validation or WGSL compilation fails before buffer allocation.
+	defer func() { d.realizeOn = false }()
+
 	if err := requireShaderF16(d, items); err != nil {
 		return nil, err
 	}
@@ -82,7 +94,6 @@ func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float3
 	if d.realizeOn {
 		prebuilt = d.beginScopeLocked()
 	}
-	defer func() { d.realizeOn = false }()
 
 	// ── Allocate GPU buffers ─────────────────────────────────────────────
 	alloc := newAllocator(d)
@@ -338,18 +349,24 @@ func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator, ec
 		}
 	} else {
 		// Stateless: slot-shared intermediates (memory reuse within this Run).
-		slotMaxElems := make(map[int]int64)
+		// Size each slot in 4-byte words to cover both scalar count and any
+		// vec4-aligned bufferByteSize requirement across all slot writers.
+		slotMaxWords := make(map[int]int64)
 		for _, item := range items {
 			out := item.Bufs[0]
 			if out.Slot >= 0 {
-				if n := ec.elems(out, item); n > slotMaxElems[out.Slot] {
-					slotMaxElems[out.Slot] = n
+				n := ec.elems(out, item)
+				if minBytes := bufferByteSize(n, out.DType); minBytes > uint64(n)*4 {
+					n = int64((minBytes + 3) / 4)
+				}
+				if n > slotMaxWords[out.Slot] {
+					slotMaxWords[out.Slot] = n
 				}
 			}
 		}
-		for slot, maxElems := range slotMaxElems {
+		for slot, maxWords := range slotMaxWords {
 			label := fmt.Sprintf("%sslot%d", labelPrefix, slot)
-			buf, err := alloc.AllocSlot(slot, maxElems, nil, label)
+			buf, err := alloc.AllocSlot(slot, maxWords, nil, label)
 			if err != nil {
 				return nil, fmt.Errorf("webgpu: alloc slot %d: %w", slot, err)
 			}

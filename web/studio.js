@@ -436,9 +436,32 @@ function makeWorkerRPC() {
   const worker = new Worker(src);
   const pending = new Map();
   let nextId = 1;
+  let bootError = null;
+  const statusEl = document.getElementById('status-worker');
+  const setWorkerStatus = (state) => {
+    if (statusEl) statusEl.innerHTML = 'worker: <span class="v">' + state + '</span>';
+  };
+  const rejectAllPending = (errText) => {
+    const err = new Error(errText);
+    for (const [, entry] of pending) {
+      entry.reject(err);
+    }
+    pending.clear();
+  };
 
   worker.onmessage = (ev) => {
     const msg = ev.data || {};
+    if (msg.id === 0) {
+      if (msg.ok) {
+        bootError = null;
+        setWorkerStatus('loaded');
+      } else {
+        bootError = msg.error || 'wasm boot failed';
+        setWorkerStatus('error');
+        rejectAllPending(bootError);
+      }
+      return;
+    }
     const entry = pending.get(msg.id);
     if (!entry) return;
     pending.delete(msg.id);
@@ -446,16 +469,19 @@ function makeWorkerRPC() {
     else entry.reject(new Error(msg.error || 'worker error'));
   };
   worker.onerror = (ev) => {
-    console.error('worker fatal:', ev.message);
-    // Surface but do not reject pending; the message handler still owns them.
+    const msg = (ev && ev.message) ? 'worker fatal: ' + ev.message : 'worker fatal error';
+    console.error(msg);
+    bootError = msg;
+    setWorkerStatus('error');
+    rejectAllPending(msg);
   };
 
-  const statusEl = document.getElementById('status-worker');
-  if (statusEl) statusEl.innerHTML = 'worker: <span class="v">loaded</span>';
+  setWorkerStatus('loaded');
 
   return {
     ready: true,
     call: function call(fn, ...args) {
+      if (bootError) return Promise.reject(new Error(bootError));
       return new Promise((resolve, reject) => {
         const id = nextId++;
         pending.set(id, { resolve, reject });
@@ -1764,6 +1790,10 @@ function wireVisualizeListeners() {
 }
 
 function onVizMessage(ev) {
+  if (ev && ev.origin && window.location && window.location.origin &&
+      window.location.origin !== 'null' && ev.origin !== window.location.origin) {
+    return;
+  }
   const m = ev && ev.data;
   if (!m || typeof m !== 'object') return;
   switch (m.type) {
@@ -1799,7 +1829,10 @@ function onVizMessage(ev) {
 function sendNodeSelectedToIframe(nodeId) {
   const iframe = document.getElementById('viz-iframe');
   if (!iframe || !iframe.contentWindow) return;
-  iframe.contentWindow.postMessage({ type: 'nodeSelected', nodeId }, '*');
+  const origin = (window.location && window.location.origin && window.location.origin !== 'null')
+    ? window.location.origin
+    : '*';
+  iframe.contentWindow.postMessage({ type: 'nodeSelected', nodeId }, origin);
 }
 
 async function fetchAndShowNodeDetail(graphId, nodeId) {
@@ -2059,7 +2092,10 @@ function drawExplainDetail() {
 
   if (_explainState.error) {
     nameEl.textContent = _explainState.selectedOp || '';
-    descEl.textContent = 'wasm not loaded - build anneal.wasm to populate this view';
+    const isMissingWasm = /worker not loaded|wasm not loaded|wasm boot failed/i.test(_explainState.error);
+    descEl.textContent = isMissingWasm
+      ? 'wasm not loaded - build anneal.wasm to populate this view'
+      : _explainState.error;
     rulesEl.innerHTML = '';
     gradEl.textContent = '';
     const svg = miniEl.querySelector('svg');

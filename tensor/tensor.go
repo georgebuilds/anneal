@@ -129,9 +129,12 @@ func (t *Tensor) ShapeSints() []shape.Sint { return t.st.ShapeSints() }
 // ConstScalar creates a scalar constant graph node.
 func ConstScalar(a *uop.Arena, val float64, dtype *uop.DType, device string) *Tensor {
 	var arg any
-	if dtype.IsFloat() {
+	switch {
+	case dtype != nil && dtype.IsFloat():
 		arg = val
-	} else {
+	case dtype != nil && dtype.IsBool():
+		arg = val != 0
+	default:
 		arg = int64(val)
 	}
 	node := a.New(uop.OpConst, dtype, nil, arg, nil)

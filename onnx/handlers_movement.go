@@ -500,7 +500,7 @@ func asHostIntVec(v Value) ([]int64, error) {
 		}
 		out := make([]int64, len(d))
 		for i, f := range d {
-			out[i] = int64(f)
+			out[i] = decodeLeafScalarToInt64(t.DType(), f)
 		}
 		return out, nil
 	}

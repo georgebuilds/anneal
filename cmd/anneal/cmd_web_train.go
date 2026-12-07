@@ -147,23 +147,25 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 		})
 	}()
 
-	// Stream loop: dequeue snapshots, throttle to ~60 Hz, write SSE frames.
+	// Stream loop: dequeue snapshots, persist every loss sample to the
+	// bundle, and throttle non-lifecycle wire frames to ~60 Hz.
 	var lastWrite time.Time
 	for snap := range snapCh {
-		// Server-side throttle: drop frames that arrive within 16 ms of the
-		// last write. The CLI's LogEvery already coarse-grains; this is a
-		// belt-and-braces floor on the wire.
-		if !lastWrite.IsZero() && time.Since(lastWrite) < sseMinIntervalMs*time.Millisecond {
-			continue
-		}
-
-		// Bundle tee: persist the per-snapshot loss row alongside the wire.
+		// Bundle tee: persist every logged loss row before wire throttling
+		// so fast runs never drop rows from loss.csv.
 		if bw != nil && snap.HasLoss {
 			_ = bw.AppendLoss(bundle.LossRow{
 				Step:   snap.Step,
 				Loss:   snap.Loss,
 				WallMs: snap.WallMs,
 			})
+		}
+
+		isLifecycle := snap.Phase == tui.PhaseInit ||
+			snap.Phase == tui.PhaseDone ||
+			snap.Phase == tui.PhaseError
+		if !isLifecycle && !lastWrite.IsZero() && time.Since(lastWrite) < sseMinIntervalMs*time.Millisecond {
+			continue
 		}
 
 		body, err := json.Marshal(snap)
@@ -178,7 +180,9 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 		// SSE frame: data: <json>\n\n  (one data line, blank-line terminated)
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
 		flusher.Flush()
-		lastWrite = time.Now()
+		if !isLifecycle {
+			lastWrite = time.Now()
+		}
 
 		if ctx.Err() != nil {
 			break

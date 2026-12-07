@@ -1,6 +1,10 @@
 package shape
 
-import "github.com/georgebuilds/anneal/uop"
+import (
+	"math"
+
+	"github.com/georgebuilds/anneal/uop"
+)
 
 // Sint is the symbolic-integer seam: either a concrete ConstInt or a SymInt backed
 // by a UOp node. Arithmetic (Add/Sub/Mul/Neg/IDiv/Mod) builds real UOp expressions
@@ -129,6 +133,15 @@ func Add(a, b Sint) Sint {
 	if okb && vb == 0 {
 		return a
 	}
+	if SintEqual(a, b) {
+		return Mul(a, ConstInt{V: 2})
+	}
+	if sb, ok := b.(SymInt); ok && sb.Node.Op() == uop.OpNeg && sb.Node.NSrc() == 1 {
+		return Sub(a, SymInt{Node: sb.Node.Src(0)})
+	}
+	if sa, ok := a.(SymInt); ok && sa.Node.Op() == uop.OpNeg && sa.Node.NSrc() == 1 {
+		return Sub(b, SymInt{Node: sa.Node.Src(0)})
+	}
 	ar := symArena(a, b)
 	return SymInt{Node: ar.New(uop.OpAdd, uop.Dtypes.Index, []uop.UOp{toUOp(a, ar), toUOp(b, ar)}, nil, nil)}
 }
@@ -142,8 +155,18 @@ func Sub(a, b Sint) Sint {
 	if okb && vb == 0 {
 		return a // x - 0 = x
 	}
+	if SintEqual(a, b) {
+		return ConstInt{V: 0}
+	}
+	if sb, ok := b.(SymInt); ok && sb.Node.Op() == uop.OpNeg && sb.Node.NSrc() == 1 {
+		return Add(a, SymInt{Node: sb.Node.Src(0)})
+	}
 	ar := symArena(a, b)
-	return SymInt{Node: ar.New(uop.OpSub, uop.Dtypes.Index, []uop.UOp{toUOp(a, ar), toUOp(b, ar)}, nil, nil)}
+	node := ar.New(uop.OpSub, uop.Dtypes.Index, []uop.UOp{toUOp(a, ar), toUOp(b, ar)}, nil, nil)
+	if terms, offset, ok := uop.BoundToAffine(node); ok && len(terms) == 0 {
+		return ConstInt{V: offset}
+	}
+	return SymInt{Node: node}
 }
 
 func Mul(a, b Sint) Sint {
@@ -177,8 +200,11 @@ func Neg(a Sint) Sint {
 	if v, ok := a.ConstValue(); ok {
 		return ConstInt{V: -v}
 	}
-	ar := symArena1(a)
 	sym := a.(SymInt)
+	if sym.Node.Op() == uop.OpNeg && sym.Node.NSrc() == 1 {
+		return SymInt{Node: sym.Node.Src(0)}
+	}
+	ar := symArena1(a)
 	return SymInt{Node: ar.New(uop.OpNeg, uop.Dtypes.Index, []uop.UOp{sym.Node}, nil, nil)}
 }
 
@@ -278,7 +304,7 @@ func boundsOfUOp(u uop.UOp) sintBounds {
 		}
 		lo := boundsOfUOp(u.Src(0))
 		hi := boundsOfUOp(u.Src(1))
-		if !lo.valid || !hi.valid {
+		if !lo.valid || !hi.valid || hi.max == math.MinInt64 {
 			return sintBounds{}
 		}
 		return sintBounds{lo.min, hi.max - 1, true}
@@ -287,7 +313,7 @@ func boundsOfUOp(u uop.UOp) sintBounds {
 			return sintBounds{}
 		}
 		s := boundsOfUOp(u.Src(0))
-		if !s.valid {
+		if !s.valid || s.min == math.MinInt64 || s.max == math.MinInt64 {
 			return sintBounds{}
 		}
 		return sintBounds{-s.max, -s.min, true}
@@ -302,11 +328,32 @@ func boundsOfUOp(u uop.UOp) sintBounds {
 	}
 	switch u.Op() {
 	case uop.OpAdd:
-		return sintBounds{a.min + b.min, a.max + b.max, true}
+		lo, ok1 := addInt64Checked(a.min, b.min)
+		hi, ok2 := addInt64Checked(a.max, b.max)
+		if !ok1 || !ok2 {
+			return sintBounds{}
+		}
+		return sintBounds{lo, hi, true}
 	case uop.OpSub:
-		return sintBounds{a.min - b.max, a.max - b.min, true}
+		lo, ok1 := subInt64Checked(a.min, b.max)
+		hi, ok2 := subInt64Checked(a.max, b.min)
+		if !ok1 || !ok2 {
+			return sintBounds{}
+		}
+		return sintBounds{lo, hi, true}
 	case uop.OpMul:
-		corners := [4]int64{a.min * b.min, a.min * b.max, a.max * b.min, a.max * b.max}
+		pairs := [4][2]int64{
+			{a.min, b.min}, {a.min, b.max},
+			{a.max, b.min}, {a.max, b.max},
+		}
+		var corners [4]int64
+		for i, p := range pairs {
+			c, ok := uop.MulInt64Checked(p[0], p[1])
+			if !ok {
+				return sintBounds{}
+			}
+			corners[i] = c
+		}
 		lo, hi := corners[0], corners[0]
 		for _, c := range corners[1:] {
 			if c < lo {
@@ -318,7 +365,10 @@ func boundsOfUOp(u uop.UOp) sintBounds {
 		}
 		return sintBounds{lo, hi, true}
 	case uop.OpIDiv:
-		if b.min*b.max > 0 {
+		if (b.min > 0 && b.max > 0) || (b.min < 0 && b.max < 0) {
+			if a.min == math.MinInt64 && (b.min == -1 || b.max == -1) {
+				return sintBounds{}
+			}
 			// Floor div with sign-definite divisor.
 			fd := func(x, y int64) int64 {
 				q := x / y
@@ -342,11 +392,28 @@ func boundsOfUOp(u uop.UOp) sintBounds {
 		return sintBounds{}
 	case uop.OpMod:
 		if b.min == b.max && b.min > 0 {
-			return sintBounds{0, b.min - 1, true}
+			if a.min >= 0 {
+				return sintBounds{0, b.min - 1, true}
+			}
+			return sintBounds{-(b.min - 1), b.min - 1, true}
 		}
 		return sintBounds{}
 	}
 	return sintBounds{}
+}
+
+func addInt64Checked(a, b int64) (int64, bool) {
+	if (b > 0 && a > math.MaxInt64-b) || (b < 0 && a < math.MinInt64-b) {
+		return 0, false
+	}
+	return a + b, true
+}
+
+func subInt64Checked(a, b int64) (int64, bool) {
+	if (b < 0 && a > math.MaxInt64+b) || (b > 0 && a < math.MinInt64+b) {
+		return 0, false
+	}
+	return a - b, true
 }
 
 // ResolveNonNeg reports whether s is provably >= 0 without invoking the
@@ -362,8 +429,53 @@ func ResolveNonNeg(s Sint) bool {
 	if !ok {
 		return false
 	}
-	b := boundsOfUOp(sym.Node)
-	return b.valid && b.min >= 0
+	if b := boundsOfUOp(sym.Node); b.valid && b.min >= 0 {
+		return true
+	}
+	if b := affineBoundsOfUOp(sym.Node); b.valid && b.min >= 0 {
+		return true
+	}
+	return false
+}
+
+// affineBoundsOfUOp evaluates interval bounds after cancelling correlated
+// DefineVar terms (e.g. (2*n) - n -> 1*n) via uop.BoundToAffine.
+func affineBoundsOfUOp(u uop.UOp) sintBounds {
+	if !u.Valid() {
+		return sintBounds{}
+	}
+	terms, offset, ok := uop.BoundToAffine(u)
+	if !ok {
+		return sintBounds{}
+	}
+	lo, hi := offset, offset
+	ar := u.Arena()
+	for _, term := range terms {
+		dv, found := ar.FindDefineVar(term.VarName)
+		if !found {
+			return sintBounds{}
+		}
+		vb := boundsOfUOp(dv)
+		if !vb.valid {
+			return sintBounds{}
+		}
+		p1, ok1 := uop.MulInt64Checked(term.Mul, vb.min)
+		p2, ok2 := uop.MulInt64Checked(term.Mul, vb.max)
+		if !ok1 || !ok2 {
+			return sintBounds{}
+		}
+		tLo, tHi := p1, p2
+		if tLo > tHi {
+			tLo, tHi = tHi, tLo
+		}
+		var addOK1, addOK2 bool
+		lo, addOK1 = addInt64Checked(lo, tLo)
+		hi, addOK2 = addInt64Checked(hi, tHi)
+		if !addOK1 || !addOK2 {
+			return sintBounds{}
+		}
+	}
+	return sintBounds{lo, hi, true}
 }
 
 // ResolveLE reports whether a <= b is provably true. Concrete operands use
@@ -391,16 +503,7 @@ func ResolveLE(a, b Sint) bool {
 			return false
 		}
 	}
-	diff := Sub(b, a)
-	if v, ok := diff.ConstValue(); ok {
-		return v >= 0
-	}
-	sym, ok := diff.(SymInt)
-	if !ok {
-		return false
-	}
-	bd := boundsOfUOp(sym.Node)
-	return bd.valid && bd.min >= 0
+	return ResolveNonNeg(Sub(b, a))
 }
 
 // AsSints converts a concrete []int64 slice to []Sint.

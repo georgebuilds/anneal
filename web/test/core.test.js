@@ -532,5 +532,23 @@ describe('worker RPC client', () => {
       mod.wasm.call('b');
       expect(w.posted.map((m) => m.id)).toEqual([1, 2]);
     });
+
+    it('flips status to error and rejects pending calls on id=0 boot failure or worker.onerror', async () => {
+      const mod = await loadWithWorker();
+      const w = workerInstances[0];
+      const p1 = mod.wasm.call('annealGetGraph', 'mlp');
+      w.onmessage({ data: { id: 0, ok: false, error: 'wasm boot failed: missing binary' } });
+      await expect(p1).rejects.toThrow('wasm boot failed: missing binary');
+      expect(document.getElementById('status-worker').innerHTML).toContain('error');
+      await expect(mod.wasm.call('annealGetGraph', 'mlp')).rejects.toThrow('wasm boot failed');
+
+      // Recovery via id=0 ready event followed by fatal worker.onerror.
+      w.onmessage({ data: { id: 0, ok: true, result: { event: 'ready' } } });
+      expect(document.getElementById('status-worker').innerHTML).toContain('loaded');
+      const p2 = mod.wasm.call('annealGetGraph', 'mlp');
+      w.onerror({ message: 'script load failed' });
+      await expect(p2).rejects.toThrow('worker fatal: script load failed');
+      expect(document.getElementById('status-worker').innerHTML).toContain('error');
+    });
   });
 });

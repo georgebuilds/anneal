@@ -22,7 +22,19 @@ func TestTypeTagOrdering(t *testing.T) {
 		{int64(3), 2},
 		{float64(1.5), 3},
 		{"x", 4},
-		{uop.VarArg{Name: "n"}, 5}, // unknown type → 5
+		{[]int64{1}, 5},
+		{[][2]int64{{0, 1}}, 6},
+		{uop.ReduceArg{Op: uop.OpAdd}, 7},
+		{uop.RangeArg{ID: 0}, 8},
+		{uop.BufferizeArg{}, 9},
+		{uop.OpAdd, 10},
+		{uop.KernelInfo{NumParams: 2}, 11},
+		{uop.VarArg{Name: "n"}, 12},
+		{uop.ShapeSintArg{}, 13},
+		{uop.PadSintArg{}, 14},
+		{uop.ShrinkSintArg{}, 15},
+		{uop.BoundExprArg{}, 16},
+		{struct{}{}, 17}, // unknown type -> 17
 	}
 	for _, tc := range cases {
 		if got := typeTag(tc.v); got != tc.tag {
@@ -79,9 +91,10 @@ func TestCmpAnySameType(t *testing.T) {
 }
 
 // TestCmpAnyUnknownType covers the final fall-through return 0 for two values of
-// the same unknown type tag (5).
+// the same unknown type tag (17).
 func TestCmpAnyUnknownType(t *testing.T) {
-	if got := cmpAny(uop.VarArg{Name: "a"}, uop.VarArg{Name: "b"}); got != 0 {
+	type customUnknown struct{ v int }
+	if got := cmpAny(customUnknown{1}, customUnknown{2}); got != 0 {
 		t.Errorf("cmpAny(unknown,unknown) = %d, want 0", got)
 	}
 }

@@ -153,6 +153,16 @@ func (v View) Permute(order []int) View {
 	if len(order) != n {
 		panic("shape: permute: order length mismatch")
 	}
+	seen := make([]bool, n)
+	for _, a := range order {
+		if a < 0 || a >= n {
+			panic(fmt.Sprintf("shape: permute: axis %d out of range [0, %d)", a, n))
+		}
+		if seen[a] {
+			panic(fmt.Sprintf("shape: permute: duplicate axis %d in order %v", a, order))
+		}
+		seen[a] = true
+	}
 	shape := make([]Sint, n)
 	strides := make([]Sint, n)
 	var mask [][2]Sint

@@ -15,7 +15,7 @@ func graphCmd(args []string) int {
 
 //nolint:errcheck // best-effort write to stdout/stderr
 func graphCmdW(args []string, w io.Writer) int {
-	_, rest, err := parseFlags("graph", args)
+	flags, rest, err := parseFlags("graph", args)
 	if err != nil {
 		fmt.Fprintln(w, err)
 		return 1
@@ -38,7 +38,7 @@ func graphCmdW(args []string, w io.Writer) int {
 		return 1
 	}
 
-	result, err := ex.Build("webgpu")
+	result, err := ex.Build(flags.device)
 	if err != nil {
 		fmt.Fprintf(w, "build error: %v\n", err)
 		return 1
@@ -48,7 +48,7 @@ func graphCmdW(args []string, w io.Writer) int {
 	nodes := uop.TopoSort(result.Output.Node())
 
 	fmt.Fprintf(w, "graph: %s - %s\n", ex.Name, ex.Summary)
-	fmt.Fprintf(w, "device: webgpu\n")
+	fmt.Fprintf(w, "device: %s\n", flags.device)
 	fmt.Fprintf(w, "UOp nodes: %d\n", len(nodes))
 	fmt.Fprintln(w)
 

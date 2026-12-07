@@ -31,8 +31,8 @@ func TestNewBufferZeroElemsFloors(t *testing.T) {
 }
 
 func TestNewBufferUnsupportedDtype(t *testing.T) {
-	if _, err := newBuffer(4, uop.Dtypes.Bool); err == nil {
-		t.Error("Bool dtype should be unsupported on CPU backend")
+	if _, err := newBuffer(4, uop.Dtypes.Float64); err == nil {
+		t.Error("Float64 dtype should be unsupported on CPU backend")
 	}
 }
 
@@ -173,10 +173,10 @@ func TestInterpretOutputNotF32(t *testing.T) {
 	param := a.New(uop.OpParam, uop.Dtypes.Int32, nil, int64(0), nil)
 	idx := a.New(uop.OpIndex, uop.Dtypes.Int32, []uop.UOp{param}, nil, nil)
 	sink := mkStoreKernel(a, cf(a, 1), idx)
-	i32buf, _ := newBuffer(1, uop.Dtypes.Int32)
-	item := schedule.ExecItem{Ast: sink, Bufs: []schedule.Buffer{{UOpIdx: 0, Size: 1, DType: uop.Dtypes.Int32, Slot: -1}}}
-	if err := interpret(item, map[uint32]*Buffer{0: i32buf}); err == nil {
-		t.Error("i32 output buffer (no f32 storage) should error")
+	emptyBuf := &Buffer{dt: uop.Dtypes.Float64, elems: 1}
+	item := schedule.ExecItem{Ast: sink, Bufs: []schedule.Buffer{{UOpIdx: 0, Size: 1, DType: uop.Dtypes.Float64, Slot: -1}}}
+	if err := interpret(item, map[uint32]*Buffer{0: emptyBuf}); err == nil {
+		t.Error("storage-less output buffer should error")
 	}
 }
 
@@ -711,12 +711,12 @@ func TestRunUnsupportedInputDtype(t *testing.T) {
 		Ast: sink,
 		Bufs: []schedule.Buffer{
 			{UOpIdx: 0, Size: 1, DType: uop.Dtypes.Float32, Slot: -1},
-			{UOpIdx: 1, Size: 1, DType: uop.Dtypes.Bool, Slot: -1},
+			{UOpIdx: 1, Size: 1, DType: uop.Dtypes.Float64, Slot: -1},
 		},
 	}
 	d, _ := Open()
-	// Leaf 1 has an unsupported (Bool) input dtype; allocateBuffers will reject
-	// it before upload (Bool has no CPU storage).
+	// Leaf 1 has an unsupported (Float64) input dtype; allocateBuffers will reject
+	// it before upload (Float64 has no CPU storage).
 	if _, err := d.Run([]schedule.ExecItem{item}, map[uint32][]float32{1: {1}}); err == nil {
 		t.Error("unsupported leaf dtype should make Run fail")
 	}

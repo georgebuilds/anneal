@@ -60,19 +60,9 @@ func gpt2SampleCmdW(args []string, w io.Writer) int {
 	greedy := fs.Bool("greedy", false, "use argmax sampling (deterministic)")
 	plain := fs.Bool("plain", false, "plain output (no header)")
 
-	// Allow the prompt to appear before or after the flags. The first
-	// non-flag arg becomes the prompt; remaining non-flag args are joined
-	// with single spaces so users can write `anneal gpt2 sample The quick
-	// brown fox` without quoting.
-	parseArgs := make([]string, 0, len(args))
-	var promptParts []string
-	for _, a := range args {
-		if a != "" && a[0] == '-' {
-			parseArgs = append(parseArgs, a)
-			continue
-		}
-		promptParts = append(promptParts, a)
-	}
+	// Allow the prompt to appear before or after flags (including
+	// space-separated flag values such as "--max-tokens 10").
+	parseArgs, promptParts := splitFlagsAndPositional(fs, args)
 	if err := fs.Parse(parseArgs); err != nil {
 		fmt.Fprintln(w, err)
 		return 1

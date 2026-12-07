@@ -18,7 +18,7 @@ func kernelsCmd(args []string) int {
 
 //nolint:errcheck // best-effort write to stdout/stderr
 func kernelsCmdW(args []string, w io.Writer) int {
-	_, rest, err := parseFlags("kernels", args)
+	flags, rest, err := parseFlags("kernels", args)
 	if err != nil {
 		fmt.Fprintln(w, err)
 		return 1
@@ -41,7 +41,7 @@ func kernelsCmdW(args []string, w io.Writer) int {
 		return 1
 	}
 
-	result, err := ex.Build("webgpu")
+	result, err := ex.Build(flags.device)
 	if err != nil {
 		fmt.Fprintf(w, "build error: %v\n", err)
 		return 1
@@ -50,10 +50,10 @@ func kernelsCmdW(args []string, w io.Writer) int {
 	// Build SINK and run schedule - no GPU required.
 	a := result.Arena
 	sink := a.New(uop.OpSink, uop.Dtypes.Void, []uop.UOp{result.Output.Node()}, nil, nil)
-	items := schedule.CreateSchedule(sink, "webgpu")
+	items := schedule.CreateSchedule(sink, flags.device)
 
 	fmt.Fprintf(w, "kernels: %s - %s\n", ex.Name, ex.Summary)
-	fmt.Fprintf(w, "device: webgpu\n")
+	fmt.Fprintf(w, "device: %s\n", flags.device)
 	fmt.Fprintf(w, "kernels: %d\n", len(items))
 	fmt.Fprintln(w)
 

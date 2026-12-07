@@ -45,19 +45,13 @@ func trainCmdW(args []string, w io.Writer) int {
 	enableBundle := fs.Bool("bundle", false, "write a run bundle to "+bundle.EnvVar+
 		" (or default cache); default OFF; also: ANNEAL_BUNDLE=1")
 
-	// Extract the model name from anywhere in args so callers can write either
-	// "anneal train --steps=N nanogpt" or the more natural
-	// "anneal train nanogpt --steps=N". The Go flag package stops at the
-	// first non-flag, so without this swap the trailing flags are silently
-	// dropped (defaults win). The first non-flag arg is treated as the model.
-	parseArgs := make([]string, 0, len(args))
+	// Extract flags (including space-separated flag values) from positional
+	// arguments so callers can write either "anneal train --steps N nanogpt"
+	// or "anneal train nanogpt --steps N".
+	parseArgs, posArgs := splitFlagsAndPositional(fs, args)
 	var model string
-	for _, a := range args {
-		if model == "" && a != "" && a[0] != '-' {
-			model = a
-			continue
-		}
-		parseArgs = append(parseArgs, a)
+	if len(posArgs) > 0 {
+		model = posArgs[0]
 	}
 	if err := fs.Parse(parseArgs); err != nil {
 		fmt.Fprintln(w, err)

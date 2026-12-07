@@ -56,6 +56,22 @@ func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (ma
 			dt = uop.Dtypes.Float32
 		}
 		switch {
+		case dt.Scalar() == uop.Dtypes.Bool:
+			dst := buf.asI32()
+			if dst == nil {
+				return nil, fmt.Errorf("cpu: leaf %d has no i32 storage", uopIdx)
+			}
+			n := int64(len(data))
+			if n > int64(len(dst)) {
+				n = int64(len(dst))
+			}
+			for i := int64(0); i < n; i++ {
+				if data[i] != 0 {
+					dst[i] = 1
+				} else {
+					dst[i] = 0
+				}
+			}
 		case dt.Scalar() == uop.Dtypes.Int32 || dt.Scalar() == uop.Dtypes.UInt32:
 			// Int leaves arrive bits-in-f32 (the tensor layer's SetData
 			// contract for Int32 data, mirroring the GPU's byte-level
@@ -170,22 +186,24 @@ func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator) (m
 
 	out := make(map[uint32]*Buffer, len(items)*2)
 
-	// Phase A: slot-shared intermediates.
-	slotMaxElems := make(map[int]int64)
-	slotDType := make(map[int]*uop.DType)
+	// Phase A: slot-shared intermediates, partitioned by storage family
+	// (f32 vs i32/bool) so mixed-dtype schedules never alias incompatible slices.
+	slotMaxElems := make(map[slotKey]int64)
+	slotDType := make(map[slotKey]*uop.DType)
 	for _, item := range items {
 		o := item.Bufs[0]
 		if o.Slot >= 0 {
-			if o.Size > slotMaxElems[o.Slot] {
-				slotMaxElems[o.Slot] = o.Size
+			key := slotKey{slot: o.Slot, i32: usesI32Storage(o.DType)}
+			if o.Size > slotMaxElems[key] {
+				slotMaxElems[key] = o.Size
 			}
-			if slotDType[o.Slot] == nil {
-				slotDType[o.Slot] = o.DType
+			if slotDType[key] == nil {
+				slotDType[key] = o.DType
 			}
 		}
 	}
-	for slot, maxElems := range slotMaxElems {
-		db, err := alloc.AllocSlot(slot, maxElems, slotDType[slot], "")
+	for key, maxElems := range slotMaxElems {
+		db, err := alloc.AllocSlot(key.slot, maxElems, slotDType[key], "")
 		if err != nil {
 			return nil, err
 		}
@@ -194,7 +212,7 @@ func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator) (m
 	for _, item := range items {
 		o := item.Bufs[0]
 		if o.Slot >= 0 {
-			db, err := alloc.AllocSlot(o.Slot, 0, nil, "")
+			db, err := alloc.AllocSlot(o.Slot, 0, o.DType, "")
 			if err != nil {
 				return nil, err
 			}
