@@ -211,4 +211,17 @@ describe('renderVisualizeView - error branch', () => {
     expect(document.getElementById('node-inspector-op').textContent).toBe('error');
     expect(document.getElementById('ni-dtype').textContent).toBe('no such node n3');
   });
+
+  it('ignores cross-origin postMessage events', async () => {
+    studio.wasm.call = vi.fn().mockResolvedValue(JSON.stringify(NODE_DETAIL));
+    studio.__studio.renderVisualizeView();
+
+    window.dispatchEvent(new MessageEvent('message', {
+      origin: 'https://evil.example',
+      data: { type: 'nodeClick', graphId: 'mlp', nodeId: 'n3' },
+    }));
+    await flushMicrotasks();
+
+    expect(studio.wasm.call).not.toHaveBeenCalled();
+  });
 });

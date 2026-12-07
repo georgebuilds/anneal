@@ -151,6 +151,10 @@
         return g.getAttribute('data-node-id');
       }
 
+      const targetOrigin = (window.location && window.location.origin && window.location.origin !== 'null')
+        ? window.location.origin
+        : '*';
+
       const svg = document.getElementById('graph-svg');
       if (svg) {
         svg.addEventListener('click', function (ev) {
@@ -158,17 +162,23 @@
           if (!g) return;
           const id = nodeIdOf(g);
           if (id == null) return;
-          // Parent expects the "n<index>" form used by the W4 backend.
+          const idStr = String(id);
+          // Parent expects the "n<index>" form used by the W4 backend;
+          // app.js already stamps data-node-id="n<index>".
           window.parent.postMessage({
             type: 'nodeClick',
             graphId: currentModel(),
-            nodeId: 'n' + id,
-          }, '*');
+            nodeId: idStr.startsWith('n') ? idStr : 'n' + idStr,
+          }, targetOrigin);
         });
       }
 
       // ── inbound: nodeSelected highlights the node in the iframe ─────────
       window.addEventListener('message', function (ev) {
+        if (ev.origin && window.location && window.location.origin &&
+            window.location.origin !== 'null' && ev.origin !== window.location.origin) {
+          return;
+        }
         const m = ev.data;
         if (!m || typeof m !== 'object') return;
         if (m.type !== 'nodeSelected') return;
@@ -183,12 +193,15 @@
         if (st && st.nodeEls && st.nodeEls.has(idNum)) {
           const refs = st.nodeEls.get(idNum);
           refs.g.classList.add('parent-selected');
+        } else {
+          const fallback = document.querySelector('[data-node-id="n' + idNum + '"], [data-node-id="' + idNum + '"]');
+          if (fallback) fallback.classList.add('parent-selected');
         }
       });
 
       // Tell the parent we are ready so it can replay an initial selection.
       window.addEventListener('load', function () {
-        window.parent.postMessage({ type: 'embedReady' }, '*');
+        window.parent.postMessage({ type: 'embedReady' }, targetOrigin);
       });
     })();
   </script>

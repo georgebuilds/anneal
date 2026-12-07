@@ -69,7 +69,7 @@
 (Mod :node (* :x) (* :x)) => hModSelf
 (IDiv :node (* :x) (* :x)) => hIDivSelf
 (CmpLt (* :x) (* :x)) => hCmpSelf
-(CmpNe (* :x) (* :x)) => hCmpSelf
+(CmpNe (* :x) (* :x)) => hCmpNeSelf
 
 # ── 7. Idempotent ────────────────────────────────────────────────────────────
 

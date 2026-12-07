@@ -237,6 +237,7 @@ function makeShape(kind) {
 // the current stage's overrides - cheap and avoids re-laying out.
 
 let timelineState = null; // { data, pos, nodeEls, edgeEls, currentStage }
+window.timelineState = null;
 
 function renderTimelineSkeleton(data, svgRoot) {
   const { nodes, edges } = data;
@@ -461,8 +462,11 @@ function applyStage(stageIdx) {
     else         refs.shape.removeAttribute('stroke-dasharray');
     refs.opTxt.setAttribute('fill', fs.text);
 
-    // Keep group class accurate so CSS selectors line up.
+    // Keep group class accurate so CSS selectors line up while preserving any
+    // selection highlight applied by the studio embed bridge.
+    const wasParentSelected = refs.g.classList.contains('parent-selected');
     refs.g.setAttribute('class', `node ${cls} ${kind}`);
+    if (wasParentSelected) refs.g.classList.add('parent-selected');
   }
 
   // Edge pass: hide edges whose endpoints aren't both visible; recolour by
@@ -598,6 +602,7 @@ async function loadAndRender(name) {
         ? { maxSeq: rulesIdx.maxSeq, bySeq: rulesIdx.bySeq, cursor: rulesIdx.maxSeq }
         : null,
     };
+    window.timelineState = timelineState;
 
     // Configure the rules sub-slider range and initial cursor.
     const rulesSlider = document.getElementById('rulesSlider');

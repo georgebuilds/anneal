@@ -18,6 +18,7 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
+	"net/url"
 	"path"
 	"strings"
 
@@ -64,7 +65,7 @@ func serveMux() *http.ServeMux {
 
 	staticFS := web.FS()
 
-	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/", guardLoopbackRebindFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			// Studio uses History API routing; every non-/static path returns
 			// the shell so the client-side router can resolve it.
@@ -77,29 +78,104 @@ func serveMux() *http.ServeMux {
 			}
 		}
 		serveStudioHTML(w, r, staticFS)
-	})
+	}))
 
-	mux.Handle("/static/", http.StripPrefix("/static/", staticFileServer(staticFS)))
+	mux.Handle("/static/", guardLoopbackRebind(http.StripPrefix("/static/", staticFileServer(staticFS))))
 
 	// W4 visualize embed: serve the viz artifact (verbatim) under
 	// /visualize/static/* and the embed-wrapper HTML at /visualize/embed.
 	// The standalone `anneal viz` command is unaffected; it still mounts
 	// viz/static at /. Spec: notes/anneal_web_spec.md §5.2.
-	mux.HandleFunc("/visualize/embed", serveVisualizeEmbed(staticFS))
-	mux.HandleFunc("/visualize/api/graph", visualizeAPIHandler())
-	mux.HandleFunc("/visualize/api/timeline", visualizeAPIHandler())
+	mux.HandleFunc("/visualize/embed", guardLoopbackRebindFunc(serveVisualizeEmbed(staticFS)))
+	mux.HandleFunc("/visualize/api/graph", guardBrowserAPI(visualizeAPIHandler()))
+	mux.HandleFunc("/visualize/api/timeline", guardBrowserAPI(visualizeAPIHandler()))
 	if vizFS, err := viz.StaticFS(); err == nil {
-		mux.Handle("/visualize/static/", http.StripPrefix("/visualize/static/", staticFileServer(vizFS)))
+		mux.Handle("/visualize/static/", guardLoopbackRebind(http.StripPrefix("/visualize/static/", staticFileServer(vizFS))))
 	}
 
-	mux.HandleFunc("/api/device", handleAPIDevice)
-	mux.HandleFunc("/api/runs", runsHandler())
-	mux.HandleFunc("/api/runs/", runsHandler())
-	mux.HandleFunc("/api/compile/tuned", stubJSON("native BEAM compile not yet implemented"))
-	mux.HandleFunc("/sse/train", handleSSETrain)
-	mux.HandleFunc("/sse/generate", handleSSEGenerate)
+	mux.HandleFunc("/api/device", guardBrowserAPI(handleAPIDevice))
+	mux.HandleFunc("/api/runs", guardBrowserAPI(runsHandler()))
+	mux.HandleFunc("/api/runs/", guardBrowserAPI(runsHandler()))
+	mux.HandleFunc("/api/compile/tuned", guardBrowserAPI(stubJSON("native BEAM compile not yet implemented")))
+	mux.HandleFunc("/sse/train", guardBrowserAPI(handleSSETrain))
+	mux.HandleFunc("/sse/generate", guardBrowserAPI(handleSSEGenerate))
 
 	return mux
+}
+
+// isLoopbackSocketHostAllowed rejects DNS-rebinding Host headers when a request
+// arrives on a loopback local address (127.0.0.0/8 or ::1).
+func isLoopbackSocketHostAllowed(r *http.Request) bool {
+	la, ok := r.Context().Value(http.LocalAddrContextKey).(net.Addr)
+	if !ok || la == nil {
+		return true
+	}
+	localHost, _, err := net.SplitHostPort(la.String())
+	if err != nil {
+		return true
+	}
+	ip := net.ParseIP(localHost)
+	if ip == nil || !ip.IsLoopback() {
+		return true
+	}
+	reqHost := r.Host
+	if h, _, err := net.SplitHostPort(r.Host); err == nil {
+		reqHost = h
+	}
+	reqHost = strings.TrimPrefix(strings.TrimSuffix(strings.ToLower(strings.TrimSpace(reqHost)), "]"), "[")
+	if reqHost == "localhost" || strings.HasSuffix(reqHost, ".localhost") {
+		return true
+	}
+	reqIP := net.ParseIP(reqHost)
+	return reqIP != nil && reqIP.IsLoopback()
+}
+
+func guardLoopbackRebind(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackSocketHostAllowed(r) {
+			writeJSONError(w, http.StatusForbidden, "forbidden host",
+				"non-local Host header rejected on loopback listener")
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+func guardLoopbackRebindFunc(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackSocketHostAllowed(r) {
+			writeJSONError(w, http.StatusForbidden, "forbidden host",
+				"non-local Host header rejected on loopback listener")
+			return
+		}
+		next(w, r)
+	}
+}
+
+// guardBrowserAPI blocks cross-site Fetch Metadata requests, cross-origin
+// Origin headers, and DNS-rebinding Host headers on API and SSE endpoints.
+func guardBrowserAPI(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if !isLoopbackSocketHostAllowed(r) {
+			writeJSONError(w, http.StatusForbidden, "forbidden host",
+				"non-local Host header rejected on loopback listener")
+			return
+		}
+		if strings.EqualFold(strings.TrimSpace(r.Header.Get("Sec-Fetch-Site")), "cross-site") {
+			writeJSONError(w, http.StatusForbidden, "cross-site request blocked",
+				"cross-site browser requests are not permitted on studio API and SSE endpoints")
+			return
+		}
+		if origin := strings.TrimSpace(r.Header.Get("Origin")); origin != "" {
+			u, err := url.Parse(origin)
+			if err != nil || u.Host == "" || !strings.EqualFold(u.Host, r.Host) {
+				writeJSONError(w, http.StatusForbidden, "cross-origin request blocked",
+					"Origin header does not match Host")
+				return
+			}
+		}
+		next(w, r)
+	}
 }
 
 // serveVisualizeEmbed serves the W4 iframe wrapper HTML (web/visualize_embed.html).

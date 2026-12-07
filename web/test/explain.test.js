@@ -242,16 +242,16 @@ describe('renderExplainView - error branch', () => {
     await studio.__studio.renderExplainView();
     await flushMicrotasks();
 
-    expect(document.getElementById('exp-desc').textContent).toContain('wasm not loaded');
+    expect(document.getElementById('exp-desc').textContent).toBe('invalid JSON from annealExplainOp');
   });
 
-  it('renders the error state when the payload carries an error field', async () => {
+  it('renders the payload error message when the payload carries an error field', async () => {
     studio.wasm.call = vi.fn().mockResolvedValue(JSON.stringify({ error: 'unknown op Zzz' }));
 
     await studio.__studio.renderExplainView();
     await flushMicrotasks();
 
-    // error state routes through drawExplainDetail's error branch.
-    expect(document.getElementById('exp-desc').textContent).toContain('wasm not loaded');
+    // Backend op error is surfaced verbatim rather than misreported as missing WASM.
+    expect(document.getElementById('exp-desc').textContent).toBe('unknown op Zzz');
   });
 });

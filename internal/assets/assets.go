@@ -121,12 +121,10 @@ func verifyFile(dst, want string) (bool, error) {
 // complexity (server must advertise Accept-Ranges, partial hash state must
 // be persisted) for a marginal win on a small asset set. Revisit when
 // gpt2-safetensors-class assets become common.
-func download(url, dst string, a Asset) error {
-	tmp := dst + ".tmp"
-	// Defense in depth: if a previous run died mid-write, drop the stub
-	// before recreating it.
-	_ = os.Remove(tmp)
+// maxUnknownAssetBytes bounds streaming downloads when Asset.Size <= 0.
+const maxUnknownAssetBytes int64 = 4 << 30 // 4 GiB
 
+func download(url, dst string, a Asset) error {
 	fmt.Fprintf(os.Stderr, "fetching %s (%s) -> %s\n", a.Name, mb(a.Size), dst)
 
 	resp, err := httpClient.Get(url)
@@ -138,16 +136,21 @@ func download(url, dst string, a Asset) error {
 		return fmt.Errorf("assets: GET %s: status %s", url, resp.Status)
 	}
 
-	f, err := os.Create(tmp)
+	f, err := os.CreateTemp(filepath.Dir(dst), filepath.Base(dst)+".*.tmp")
 	if err != nil {
-		return fmt.Errorf("assets: create %s: %w", tmp, err)
+		return fmt.Errorf("assets: create temp for %s: %w", dst, err)
 	}
+	tmp := f.Name()
 	h := sha256.New()
 	mw := io.MultiWriter(f, h)
 
-	var src io.Reader = resp.Body
+	maxBytes := maxUnknownAssetBytes
+	if a.Size > 0 {
+		maxBytes = a.Size + 1
+	}
+	src := io.LimitReader(resp.Body, maxBytes)
 	if isTTY(os.Stderr) {
-		src = &progressReader{r: resp.Body, total: a.Size, start: time.Now()}
+		src = &progressReader{r: src, total: a.Size, start: time.Now()}
 	}
 
 	n, copyErr := io.Copy(mw, src)
@@ -166,11 +169,19 @@ func download(url, dst string, a Asset) error {
 
 	got := hex.EncodeToString(h.Sum(nil))
 	want := strings.ToLower(a.SHA256)
+	if a.Size > 0 && n > a.Size {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("assets: SHA-256 mismatch for %s: stream exceeded expected %d bytes (got prefix %s, want %s)", a.Name, a.Size, got, want)
+	}
 	if got != want {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("assets: SHA-256 mismatch for %s: got %s, want %s (downloaded %d bytes)", a.Name, got, want, n)
 	}
 
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("assets: chmod %s: %w", tmp, err)
+	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)
 		return fmt.Errorf("assets: rename %s -> %s: %w", tmp, dst, err)

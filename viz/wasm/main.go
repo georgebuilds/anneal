@@ -14,11 +14,20 @@
 package main
 
 import (
+	"encoding/json"
 	"syscall/js"
 
 	_ "github.com/georgebuilds/anneal/examples" // registers mlp, conv via init()
 	"github.com/georgebuilds/anneal/viz"
 )
+
+func jsonErr(msg string) js.Value {
+	b, err := json.Marshal(map[string]string{"error": msg})
+	if err != nil {
+		return js.ValueOf(`{"error":"internal error"}`)
+	}
+	return js.ValueOf(string(b))
+}
 
 func main() {
 	// Expose annealGetGraph(name string) string (JSON) on the global JS object.
@@ -62,7 +71,7 @@ func main() {
 // these bytes never reach even the local server.
 func importONNX(_ js.Value, args []js.Value) any {
 	if len(args) < 1 || args[0].Type() != js.TypeObject {
-		return js.ValueOf(`{"error":"annealImportONNX: expected Uint8Array argument"}`)
+		return jsonErr("annealImportONNX: expected Uint8Array argument")
 	}
 	n := args[0].Get("byteLength").Int()
 	payload := make([]byte, n)
@@ -71,42 +80,13 @@ func importONNX(_ js.Value, args []js.Value) any {
 	}
 	s, err := viz.BuildImportSummary(payload)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + jsonEscape(err.Error()) + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := s.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + jsonEscape(err.Error()) + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
-}
-
-// jsonEscape is a tiny escaping helper for shoving error strings into the
-// {"error":"..."} JSON body. The wrapper here mirrors the pattern used by
-// other JS-facing functions in this file, which all return string-formatted
-// JSON rather than constructing a js.Value tree.
-func jsonEscape(s string) string {
-	out := make([]byte, 0, len(s))
-	for i := 0; i < len(s); i++ {
-		c := s[i]
-		switch c {
-		case '\\':
-			out = append(out, '\\', '\\')
-		case '"':
-			out = append(out, '\\', '"')
-		case '\n':
-			out = append(out, '\\', 'n')
-		case '\r':
-			out = append(out, '\\', 'r')
-		case '\t':
-			out = append(out, '\\', 't')
-		default:
-			if c < 0x20 {
-				continue
-			}
-			out = append(out, c)
-		}
-	}
-	return string(out)
 }
 
 // explainOp is the JS-facing wrapper for viz.BuildExplain. Returns one JSON
@@ -120,11 +100,11 @@ func explainOp(_ js.Value, args []js.Value) any {
 	}
 	e, err := viz.BuildExplain(name)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + err.Error() + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := e.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }
@@ -136,11 +116,11 @@ func getGraph(_ js.Value, args []js.Value) any {
 	}
 	g, err := viz.BuildGraph(name)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + err.Error() + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := g.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }
@@ -152,11 +132,11 @@ func getTimeline(_ js.Value, args []js.Value) any {
 	}
 	t, err := viz.BuildTimeline(name)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + err.Error() + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := t.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }
@@ -170,11 +150,11 @@ func getKernels(_ js.Value, args []js.Value) any {
 	}
 	k, err := viz.BuildKernels(name)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + err.Error() + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := k.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }
@@ -190,10 +170,10 @@ func getKernels(_ js.Value, args []js.Value) any {
 // the studio already knows the file extension from the dropzone.
 func inspectTensor(_ js.Value, args []js.Value) any {
 	if len(args) < 2 {
-		return js.ValueOf(`{"error":"annealInspectTensor expects (bytes, format)"}`)
+		return jsonErr("annealInspectTensor expects (bytes, format)")
 	}
 	if args[0].Type() != js.TypeObject {
-		return js.ValueOf(`{"error":"first argument must be a Uint8Array"}`)
+		return jsonErr("first argument must be a Uint8Array")
 	}
 	format := ""
 	if args[1].Type() == js.TypeString {
@@ -207,7 +187,7 @@ func inspectTensor(_ js.Value, args []js.Value) any {
 	r := viz.BuildInspect(format, payload)
 	b, err := r.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }
@@ -226,11 +206,11 @@ func getNodeDetail(_ js.Value, args []js.Value) any {
 	}
 	nd, err := viz.BuildNodeDetail(graphID, nodeID)
 	if err != nil {
-		return js.ValueOf(`{"error":"` + err.Error() + `"}`)
+		return jsonErr(err.Error())
 	}
 	b, err := nd.ToJSON()
 	if err != nil {
-		return js.ValueOf(`{"error":"json marshal: ` + err.Error() + `"}`)
+		return jsonErr("json marshal: " + err.Error())
 	}
 	return js.ValueOf(string(b))
 }

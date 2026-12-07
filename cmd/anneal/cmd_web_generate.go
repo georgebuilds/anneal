@@ -183,24 +183,15 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 	var lastTokenWrite time.Time
 	totalTokens := 0
 	for tok := range tokCh {
-		// Server-side throttle: drop token frames that arrive within
-		// 16 ms of the previous token write. Lifecycle frames (init /
-		// done / error) bypass the throttle AND do not advance the
-		// throttle clock, so an init frame can land immediately before
-		// the first token without delaying it. For generation the
-		// natural per-token cadence is far below 60 Hz so this is
-		// defensive against a pathological emitter.
 		isLifecycle := tok.Phase == tui.PhaseInit ||
 			tok.Phase == tui.PhaseDone ||
 			tok.Phase == tui.PhaseError
-		if !isLifecycle && !lastTokenWrite.IsZero() && time.Since(lastTokenWrite) < sseMinIntervalMs*time.Millisecond {
-			continue
-		}
+		hasToken := tok.Phase == tui.PhaseTraining && tok.TokenText != ""
 
-		// Bundle tee: persist the per-token row alongside the wire.
-		// Skip the lifecycle-only frames (PhaseInit, PhaseDone) since
-		// they carry no token text.
-		if bw != nil && tok.Phase == tui.PhaseTraining && tok.TokenText != "" {
+		// Bundle tee and token counter always run before any wire throttle
+		// so fast token emitters never lose rows in generation.ndjson or
+		// undercount total_tokens in the done event.
+		if bw != nil && hasToken {
 			_ = bw.AppendGeneration(bundle.GenerationRow{
 				Step:         tok.Step,
 				TokenID:      tok.TokenID,
@@ -212,6 +203,13 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 		if tok.Phase == tui.PhaseTraining {
 			totalTokens++
+		}
+
+		// Never drop incremental token frames or lifecycle frames from the
+		// SSE stream; only throttle non-lifecycle status frames that carry
+		// empty token text.
+		if !isLifecycle && !hasToken && !lastTokenWrite.IsZero() && time.Since(lastTokenWrite) < sseMinIntervalMs*time.Millisecond {
+			continue
 		}
 
 		body, err := json.Marshal(tok)

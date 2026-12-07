@@ -114,16 +114,19 @@ func (w *Writer) Path() string { return w.dir }
 func (w *Writer) SetProvenance(annealVersion, gitRev, deviceName, adapter, wgslHash string, symBinds map[string]int64) error {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	if w.finalized {
+		return fmt.Errorf("bundle: SetProvenance after Finalize")
+	}
 	w.manifest.AnnealVersion = annealVersion
 	w.manifest.GitRev = gitRev
 	w.manifest.DeviceName = deviceName
 	w.manifest.Adapter = adapter
 	w.manifest.WGSLHash = wgslHash
-	if symBinds == nil {
-		w.manifest.SymBinds = map[string]int64{}
-	} else {
-		w.manifest.SymBinds = symBinds
+	copied := make(map[string]int64, len(symBinds))
+	for k, v := range symBinds {
+		copied[k] = v
 	}
+	w.manifest.SymBinds = copied
 	return w.writeManifest()
 }
 
@@ -310,28 +313,42 @@ func (w *Writer) writeManifest() error {
 
 // atomicWrite is the locked wrapper around atomicWriteFile used by the
 // per-artifact writers (graph, schedule, config, kernels). Caller must NOT
-// hold w.mu - the writes themselves do not need the streaming-sink mutex,
-// and serializing them would block streaming writes unnecessarily.
+// hold w.mu. Holding w.mu across the write ensures Finalize cannot return
+// while an artifact write is still in flight.
 func (w *Writer) atomicWrite(relpath string, data []byte) error {
 	w.mu.Lock()
+	defer w.mu.Unlock()
 	if w.finalized {
-		w.mu.Unlock()
 		return fmt.Errorf("bundle: atomicWrite %q after Finalize", relpath)
 	}
-	w.mu.Unlock()
 	return atomicWriteFile(filepath.Join(w.dir, relpath), data)
 }
 
-// atomicWriteFile writes data to dst via "<dst>.tmp" + rename so a
-// concurrent reader never sees a half-written file (POSIX rename is
-// atomic within a filesystem).
+// atomicWriteFile writes data to dst via a unique temp file + rename so a
+// concurrent reader or writer does not see a half-written file or collide on
+// a shared ".tmp" path.
 func atomicWriteFile(dst string, data []byte) error {
-	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+	dir := filepath.Dir(dst)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return fmt.Errorf("bundle: mkdir parent of %q: %w", dst, err)
 	}
-	tmp := dst + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o644); err != nil {
+	f, err := os.CreateTemp(dir, filepath.Base(dst)+".*.tmp")
+	if err != nil {
+		return fmt.Errorf("bundle: write tmp %q: %w", dst+".tmp", err)
+	}
+	tmp := f.Name()
+	if _, err := f.Write(data); err != nil {
+		_ = f.Close()
+		_ = os.Remove(tmp)
 		return fmt.Errorf("bundle: write tmp %q: %w", tmp, err)
+	}
+	if err := f.Close(); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("bundle: write tmp %q: %w", tmp, err)
+	}
+	if err := os.Chmod(tmp, 0o644); err != nil {
+		_ = os.Remove(tmp)
+		return fmt.Errorf("bundle: chmod tmp %q: %w", tmp, err)
 	}
 	if err := os.Rename(tmp, dst); err != nil {
 		_ = os.Remove(tmp)

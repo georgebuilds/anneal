@@ -27,13 +27,20 @@ import (
 
 // BeginRealizeScope arms the cache for the NEXT Run, scoped by (scopeID,
 // scopeGen). The realize layer calls this just before Run when stateful realize
-// is enabled. The real free-on-scope-change runs inside the Run on the GPU-owner
-// goroutine (beginScopeLocked); here we only record intent. The jobs-channel send
-// that Run performs is the happens-before barrier for these writes.
+// is enabled. Writes funnel through the GPU-owner goroutine when the device loop
+// is running so concurrent callers cannot data-race on realizeOn / pendingScope*.
 func (d *Device) BeginRealizeScope(scopeID, scopeGen uint64) {
-	d.pendingScopeID = scopeID
-	d.pendingScopeGen = scopeGen
-	d.realizeOn = true
+	set := func() error {
+		d.pendingScopeID = scopeID
+		d.pendingScopeGen = scopeGen
+		d.realizeOn = true
+		return nil
+	}
+	if d.jobs != nil {
+		_ = d.onGPU(set)
+		return
+	}
+	_ = set()
 }
 
 // beginScopeLocked, run at the start of a stateful Run on the GPU-owner

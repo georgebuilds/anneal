@@ -144,7 +144,7 @@ describe('worker.js RPC dispatch', () => {
     });
   });
 
-  it('dispatches a known fn and posts its result', async () => {
+  it('dispatches a known anneal* fn and posts its result', async () => {
     snapshotGlobals();
     const { fakeSelf } = installEnv({ wasmOk: true });
     await importWorker();
@@ -152,10 +152,42 @@ describe('worker.js RPC dispatch', () => {
     fakeSelf.postMessage.mockClear();
 
     // Handlers are registered on self by the Go runtime; emulate that.
-    fakeSelf.add = (a, b) => a + b;
-    await fakeSelf.onmessage({ data: { id: 3, fn: 'add', args: [40, 2] } });
+    fakeSelf.annealAdd = (a, b) => a + b;
+    await fakeSelf.onmessage({ data: { id: 3, fn: 'annealAdd', args: [40, 2] } });
     expect(fakeSelf.postMessage).toHaveBeenCalledWith({
       id: 3, ok: true, result: 42,
+    });
+  });
+
+  it('rejects non-anneal globals and inherited prototype methods', async () => {
+    snapshotGlobals();
+    const { fakeSelf } = installEnv({ wasmOk: true });
+    await importWorker();
+    await flush();
+    fakeSelf.postMessage.mockClear();
+
+    for (const forbidden of ['importScripts', 'postMessage', 'toString', 'valueOf']) {
+      await fakeSelf.onmessage({ data: { id: 11, fn: forbidden, args: [] } });
+      expect(fakeSelf.postMessage).toHaveBeenLastCalledWith({
+        id: 11, ok: false, error: 'unknown RPC function: ' + forbidden,
+      });
+    }
+    expect(fakeSelf.importScripts).toHaveBeenCalledTimes(1); // boot only
+  });
+
+  it('rejects RPC calls when WASM boot failed', async () => {
+    snapshotGlobals();
+    const { fakeSelf } = installEnv({ wasmOk: false });
+    await importWorker();
+    await flush();
+    fakeSelf.postMessage.mockClear();
+
+    fakeSelf.annealAdd = (a, b) => a + b;
+    await fakeSelf.onmessage({ data: { id: 12, fn: 'annealAdd', args: [1, 2] } });
+    expect(fakeSelf.postMessage).toHaveBeenCalledWith({
+      id: 12,
+      ok: false,
+      error: expect.stringMatching(/^wasm boot failed: bad magic word/),
     });
   });
 
@@ -166,8 +198,8 @@ describe('worker.js RPC dispatch', () => {
     await flush();
     fakeSelf.postMessage.mockClear();
 
-    fakeSelf.argc = (...xs) => xs.length;
-    await fakeSelf.onmessage({ data: { id: 4, fn: 'argc' } }); // no args field
+    fakeSelf.annealArgc = (...xs) => xs.length;
+    await fakeSelf.onmessage({ data: { id: 4, fn: 'annealArgc' } }); // no args field
     expect(fakeSelf.postMessage).toHaveBeenCalledWith({
       id: 4, ok: true, result: 0,
     });
@@ -180,8 +212,8 @@ describe('worker.js RPC dispatch', () => {
     await flush();
     fakeSelf.postMessage.mockClear();
 
-    fakeSelf.kaboom = () => { throw new Error('handler exploded'); };
-    await fakeSelf.onmessage({ data: { id: 7, fn: 'kaboom', args: [] } });
+    fakeSelf.annealKaboom = () => { throw new Error('handler exploded'); };
+    await fakeSelf.onmessage({ data: { id: 7, fn: 'annealKaboom', args: [] } });
     expect(fakeSelf.postMessage).toHaveBeenCalledWith({
       id: 7, ok: false, error: 'handler exploded',
     });
