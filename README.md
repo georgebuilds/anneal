@@ -31,7 +31,7 @@ Most autodiff libraries record a tape and replay it. anneal doesn't.
 - **Movement ops are range arithmetic, not copies.** reshape, permute, expand, pad, shrink, and flip never move data. They become index math (the *rangeify* model), and the only thing that ever materializes a buffer is the scheduler.
 - **It runs in the browser.** The same compiler builds to WASM and powers the [live visualizer](https://georgebuilds.github.io/anneal/visualizer-demo/), which runs the *real* compiler, not a mock.
 - **It imports ONNX, zero-CGO.** `onnx.Import(bytes, arena, device)` parses ONNX 1.17 models via pure-Go protobuf bindings and lowers them onto the same UOp arena as everything else. About 45 op handlers cover the Stage-1 CNN core and the Stage-2 transformer core; symbolic `dim_param` axes ride through as anneal `Variable`s. See [Importing ONNX](#importing-onnx).
-- **It has a local browser studio.** `anneal web` serves a single-binary studio at `:3001` with eight deep-linkable views (visualize, kernels, explain, train, generate, history, doctor, plus the home pane). Zero telemetry, zero accounts, model bytes never leave your machine. See [`anneal web`](#anneal-web).
+- **It has a local browser studio.** `anneal web` serves a single-binary studio at `127.0.0.1:3001` with eight deep-linkable views (visualize, kernels, explain, train, generate, history, doctor, plus the home pane). Zero telemetry, zero accounts, model bytes never leave your machine. See [`anneal web`](#anneal-web).
 
 In the visualizer (and throughout the project) color encodes architecture:
 
@@ -76,7 +76,7 @@ anneal web                  # serve the local studio (deep-linkable views, no te
 
 ## `anneal web`
 
-`anneal web [addr]` serves a single-binary studio at `:3001` by default (use `:0` to auto-allocate). The studio is local-only, ships with zero telemetry and zero accounts, and is split along a single load-bearing axis: **every view that compiles runs in-browser as WASM in a Web Worker; every view that executes streams from a native SSE handler.** Eight deep-linkable views land at stable URLs:
+`anneal web [addr]` serves a single-binary studio at `127.0.0.1:3001` by default (use `127.0.0.1:0` to auto-allocate). The studio is local-only, ships with zero telemetry and zero accounts, and is split along a single load-bearing axis: **every view that compiles runs in-browser as WASM in a Web Worker; every view that executes streams from a native SSE handler.** Eight deep-linkable views land at stable URLs:
 
 | Route | View | Tier |
 |---|---|---|

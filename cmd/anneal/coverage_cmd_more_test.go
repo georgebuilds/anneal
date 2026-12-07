@@ -260,7 +260,7 @@ func TestVizCmd_Success(t *testing.T) {
 	if openedURL != "http://localhost:3000" {
 		t.Errorf("browser opened %q", openedURL)
 	}
-	if serveAddr != ":3000" {
+	if serveAddr != "127.0.0.1:3000" {
 		t.Errorf("served on %q", serveAddr)
 	}
 }

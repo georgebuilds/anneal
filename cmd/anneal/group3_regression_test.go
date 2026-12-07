@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -234,4 +235,47 @@ func TestCLISpaceSeparatedFlagsAndDeviceHonor(t *testing.T) {
 		t.Errorf("gpt2SampleCmdW misparsed space-separated flags: %s", gptBuf.String())
 	}
 	_ = context.Background()
+}
+
+func TestStudioOfflineFontsAndDefaultLoopbackBind(t *testing.T) {
+	srv := newWebServer(t)
+
+	_, htmlBody := get(t, srv, "/")
+	for _, forbidden := range []string{"fonts.googleapis.com", "fonts.gstatic.com"} {
+		if strings.Contains(htmlBody, forbidden) {
+			t.Errorf("studio.html still references external font host %q", forbidden)
+		}
+	}
+
+	_, cssBody := get(t, srv, "/static/studio.css")
+	if !strings.Contains(cssBody, "--font-mono:") {
+		t.Error("studio.css missing --font-mono local monospace stack token")
+	}
+	if strings.Contains(cssBody, "'Inter'") || strings.Contains(cssBody, `"Inter"`) {
+		t.Error("studio.css still references external Inter font family")
+	}
+
+	var requestedNet, requestedAddr string
+	origListen := webListen
+	origServe := webServe
+	webListen = func(network, address string) (net.Listener, error) {
+		requestedNet = network
+		requestedAddr = address
+		return net.Listen("tcp", "127.0.0.1:0")
+	}
+	webServe = func(ln net.Listener, _ http.Handler) error {
+		_ = ln.Close()
+		return nil
+	}
+	defer func() {
+		webListen = origListen
+		webServe = origServe
+	}()
+
+	if code := webCmd(nil); code != 0 {
+		t.Fatalf("webCmd(nil) = %d, want 0", code)
+	}
+	if requestedNet != "tcp" || requestedAddr != "127.0.0.1:3001" {
+		t.Errorf("webCmd(nil) listened on (%q, %q), want (\"tcp\", \"127.0.0.1:3001\")", requestedNet, requestedAddr)
+	}
 }

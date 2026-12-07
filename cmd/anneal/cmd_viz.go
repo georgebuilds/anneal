@@ -19,7 +19,7 @@ var vizServe = viz.Serve
 var browserOpener = openBrowser
 
 func vizCmd(args []string) int {
-	addr := ":3000"
+	addr := "127.0.0.1:3000"
 	url := "http://localhost:3000"
 	fmt.Printf("anneal viz - static UOp graph visualizer\n")
 	fmt.Printf("server: %s\n", url)

@@ -32,15 +32,19 @@ import (
 // real http.Serve.
 var webServe = http.Serve
 
+// webListen is the seam that lets tests verify the listen address without
+// opening a real TCP socket. Production wires net.Listen.
+var webListen = net.Listen
+
 // webCmd is the entry point wired into cmd/anneal/main.go.
 func webCmd(args []string) int {
-	addr := ":3001"
+	addr := "127.0.0.1:3001"
 	if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
 		addr = args[0]
 	}
 
 	mux := serveMux()
-	ln, err := net.Listen("tcp", addr)
+	ln, err := webListen("tcp", addr)
 	if err != nil {
 		fmt.Printf("anneal web: listen %s: %v\n", addr, err)
 		return 1
