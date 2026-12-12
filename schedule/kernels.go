@@ -470,12 +470,12 @@ func memoryPlan(items []ExecItem) []ExecItem {
 	}
 
 	// doNotAlias: buffers that are outputs (in writtenAt) but never read as
-	// input (final outputs), plus image-storage buffers (vec4<f32> layout cannot
+	// input, requested outputs, and image-storage buffers (vec4<f32> layout cannot
 	// safely alias 4-byte scalar storage slots).
 	doNotAlias := make(map[uint32]bool)
 	for id, first := range writtenAt {
 		outDT := items[first].Bufs[0].DType
-		if !readByAny[id] || (outDT != nil && outDT.IsImage()) {
+		if items[first].RequestedOutput || !readByAny[id] || (outDT != nil && outDT.IsImage()) {
 			doNotAlias[id] = true
 		}
 	}
@@ -618,6 +618,15 @@ func CreateScheduleWithOutputs(sink uop.UOp, device string) ([]ExecItem, []uint3
 	keys = uop.StructuralKeys(a)
 	ordered := createSchedule(calls, keys)
 	items := linearToSchedule(ordered)
+	requested := make(map[uint32]bool, len(outBufBySrc))
+	for _, id := range outBufBySrc {
+		if id != 0 {
+			requested[id] = true
+		}
+	}
+	for i := range items {
+		items[i].RequestedOutput = requested[items[i].Bufs[0].UOpIdx]
+	}
 	items = memoryPlan(items)
 	if h := StatsHook; h != nil {
 		h(CompilerStats{

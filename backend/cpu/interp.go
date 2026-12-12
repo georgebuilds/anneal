@@ -42,7 +42,10 @@ import (
 // caller knows exactly what's missing.
 func interpret(item schedule.ExecItem, bufs map[uint32]*Buffer) error {
 	sink := item.Ast
-	if !sink.Valid() || sink.Op() != uop.OpSink {
+	if !sink.Valid() {
+		return fmt.Errorf("interp: kernel AST is missing")
+	}
+	if sink.Op() != uop.OpSink {
 		return fmt.Errorf("interp: kernel AST is not a SINK (op=%s)", sink.Op())
 	}
 	end := sink.Src(0)

@@ -30,7 +30,7 @@ func (d *Device) Close() {}
 //
 // inputs maps Buffer.UOpIdx → flat float32 data for leaf input buffers.
 // Returns output data keyed by Buffer.UOpIdx for final outputs (buffers
-// written by some kernel and read by none in this schedule).
+// requested explicitly or written by a kernel and read by none).
 func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
 	if len(items) == 0 {
 		return nil, nil
@@ -140,7 +140,7 @@ func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (ma
 	outputs := make(map[uint32][]float32)
 	for _, item := range items {
 		out := item.Bufs[0]
-		if readByAny[out.UOpIdx] {
+		if !item.RequestedOutput && readByAny[out.UOpIdx] {
 			continue
 		}
 		buf := bufs[out.UOpIdx]

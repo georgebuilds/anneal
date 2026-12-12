@@ -146,21 +146,21 @@ type DimDispatch struct {
 // SymVars[symParamIdx] is the DefineVar name for each symbolic range parameter;
 // nil for static-only kernels.
 // WGSL, when non-empty, is a pre-rendered shader source that supersedes
-// re-rendering Ast via codegen.  Set by the cache when Ast has been zeroed to
-// release the arena reference.
+// re-rendering Ast via codegen.
 // LocalSize is the [x, y, z] workgroup size computed by codegen.
 // WorkgroupCount is the [x, y, z] workgroup count computed by codegen.
 // SymDispatch is the per-dim extent decomposition for symbolic kernels; entries
 // with non-empty SymFactors instruct the runtime to override WorkgroupCount[d]
 // after evaluating the affine sum against the binding.
 type ExecItem struct {
-	Ast            uop.UOp
-	Bufs           []Buffer
-	SymVars        []string
-	WGSL           string
-	LocalSize      [3]int
-	WorkgroupCount [3]int
-	SymDispatch    [3]DimDispatch
+	Ast             uop.UOp
+	RequestedOutput bool // Bufs[0] was requested explicitly, even if another kernel reads it
+	Bufs            []Buffer
+	SymVars         []string
+	WGSL            string
+	LocalSize       [3]int
+	WorkgroupCount  [3]int
+	SymDispatch     [3]DimDispatch
 }
 
 // SetAst replaces the kernel AST and invalidates every render-derived field

@@ -25,36 +25,26 @@ import (
 // new scopeID; any leaf SetData/Load = new generation), so a stale buffer can
 // never be served and memory is bounded to one scope's intermediates.
 
-// BeginRealizeScope arms the cache for the NEXT Run, scoped by (scopeID,
-// scopeGen). The realize layer calls this just before Run when stateful realize
-// is enabled. Writes funnel through the GPU-owner goroutine when the device loop
-// is running so concurrent callers cannot data-race on realizeOn / pendingScope*.
-func (d *Device) BeginRealizeScope(scopeID, scopeGen uint64) {
-	set := func() error {
-		d.pendingScopeID = scopeID
-		d.pendingScopeGen = scopeGen
-		d.realizeOn = true
-		return nil
-	}
-	if d.jobs != nil {
-		_ = d.onGPU(set)
-		return
-	}
-	_ = set()
+type realizeScope struct {
+	id, generation uint64
 }
 
-// beginScopeLocked, run at the start of a stateful Run on the GPU-owner
-// goroutine, frees the cache when the scope or generation changed, then returns
-// the set of node UOpIdx already cached by a prior Run in this scope (the run
-// loop skips their producer kernels).
-func (d *Device) beginScopeLocked() map[uint32]bool {
-	if d.realizeCache == nil ||
-		d.pendingScopeID != d.realizeScopeID ||
-		d.pendingScopeGen != d.realizeScopeGen {
+// BeginRealizeScope arms the cache for the next Run. Callers must serialize the
+// pair with other callers of Run; use RunInRealizeScope for atomic submission.
+func (d *Device) BeginRealizeScope(scopeID, scopeGen uint64) {
+	_ = d.onGPU(func() error {
+		d.pendingScope = &realizeScope{id: scopeID, generation: scopeGen}
+		return nil
+	})
+}
+
+// beginScopeLocked invalidates cached buffers from any other scope or
+// generation and returns the intermediate IDs available before this run.
+func (d *Device) beginScopeLocked(scope realizeScope) map[uint32]bool {
+	if d.realizeCache == nil || scope != d.cachedScope {
 		d.freeRealizeCacheLocked()
 		d.realizeCache = make(map[uint32]*deviceBuffer)
-		d.realizeScopeID = d.pendingScopeID
-		d.realizeScopeGen = d.pendingScopeGen
+		d.cachedScope = scope
 	}
 	prebuilt := make(map[uint32]bool, len(d.realizeCache))
 	for k := range d.realizeCache {

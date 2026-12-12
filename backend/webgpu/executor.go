@@ -24,39 +24,38 @@ import (
 // handles classification (which buffer is a leaf input vs intermediate vs
 // final output) and the slot-shared allocation maximum-element calculation.
 
-// Run executes a compiled schedule on this device.
-// inputs maps Buffer.UOpIdx → flat float32 data for leaf (external-input) buffers.
-// Returns output data keyed by Buffer.UOpIdx for final output buffers (not read
-// by any subsequent kernel in the schedule).
-//
-// All Metal work funnels onto the GPU-owner goroutine (see open.go threading model).
+// Run executes a compiled schedule on this device. Inputs and outputs are
+// keyed by Buffer.UOpIdx. Outputs include explicitly requested buffers and
+// buffers written by one kernel and read by none.
+// All Metal work funnels onto the GPU-owner goroutine.
 func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
-	if len(items) == 0 {
-		if d.jobs != nil {
-			_ = d.onGPU(func() error {
-				d.realizeOn = false
-				return nil
-			})
-		} else {
-			d.realizeOn = false
-		}
-		return nil, nil
-	}
 	var outputs map[uint32][]float32
 	err := d.onGPU(func() error {
-		var rerr error
-		outputs, rerr = d.runLocked(items, inputs)
-		return rerr
+		scope := d.pendingScope
+		d.pendingScope = nil
+		var runErr error
+		outputs, runErr = d.runLocked(items, inputs, scope)
+		return runErr
 	})
 	return outputs, err
 }
 
-// runLocked is Run's body; assumes it is already executing on the GPU-owner
-// goroutine and must not call onGPU.
-func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
-	// Always disarm the one-shot realizeOn flag on exit, even if shader-f16
-	// validation or WGSL compilation fails before buffer allocation.
-	defer func() { d.realizeOn = false }()
+// RunInRealizeScope submits a schedule together with its cache scope.
+func (d *Device) RunInRealizeScope(scopeID, scopeGen uint64, items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
+	var outputs map[uint32][]float32
+	err := d.onGPU(func() error {
+		var runErr error
+		outputs, runErr = d.runLocked(items, inputs, &realizeScope{id: scopeID, generation: scopeGen})
+		return runErr
+	})
+	return outputs, err
+}
+
+// runLocked executes on the GPU owner and must not submit another GPU job.
+func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float32, scope *realizeScope) (_ map[uint32][]float32, runErr error) {
+	if len(items) == 0 {
+		return nil, nil
+	}
 
 	if err := requireShaderF16(d, items); err != nil {
 		return nil, err
@@ -88,18 +87,22 @@ func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float3
 	}
 
 	// ── Stateful realize: set up the scope cache (frees on scope change) ──
-	// prebuilt = nodes already computed by a prior Run in this scope; their
-	// producer kernels are skipped below. realizeOn is one-shot per Run.
 	var prebuilt map[uint32]bool
-	if d.realizeOn {
-		prebuilt = d.beginScopeLocked()
+	if scope != nil {
+		prebuilt = d.beginScopeLocked(*scope)
+		defer func() {
+			if runErr != nil {
+				// Failed allocation or execution may have cached unfinished buffers.
+				d.freeRealizeCacheLocked()
+			}
+		}()
 	}
 
 	// ── Allocate GPU buffers ─────────────────────────────────────────────
 	alloc := newAllocator(d)
 	defer alloc.Reset() // dedup'd batch release after final readback
 
-	gpuBufs, err := d.allocateBuffers(items, alloc, staticElems{}, "")
+	gpuBufs, err := d.allocateBuffers(items, alloc, staticElems{}, "", scope != nil)
 	if err != nil {
 		return nil, err
 	}
@@ -112,7 +115,7 @@ func (d *Device) runLocked(items []schedule.ExecItem, inputs map[uint32][]float3
 
 	// ── Execute kernels in schedule order ───────────────────────────────
 	for i, item := range items {
-		if prebuilt[item.Bufs[0].UOpIdx] {
+		if out := item.Bufs[0]; out.Slot >= 0 && prebuilt[out.UOpIdx] {
 			continue // already computed in a prior Run this scope; cached buffer reused
 		}
 		args, derr := buildDispatchArgs(item, item.WorkgroupCount, gpuBufs, nil)
@@ -190,7 +193,7 @@ func (d *Device) runSymbolicLocked(items []schedule.ExecItem, inputs map[uint32]
 	defer alloc.Reset()
 
 	elems := symElems{binding: binding, items: items}
-	gpuBufs, err := d.allocateBuffers(items, alloc, elems, "sym")
+	gpuBufs, err := d.allocateBuffers(items, alloc, elems, "sym", false)
 	if err != nil {
 		return nil, err
 	}
@@ -316,7 +319,7 @@ func (s symElems) elems(buf schedule.Buffer, item schedule.ExecItem) int64 {
 // labelPrefix is prepended to the per-buffer debug label (e.g. "sym" makes
 // labels read "symslot0", "symout42", "symleaf17"); empty string yields the
 // static-path labels ("slot0", "out42", "leaf17").
-func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator, ec elemCounter, labelPrefix string) (map[uint32]backend.DeviceBuffer, error) {
+func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator, ec elemCounter, labelPrefix string, scoped bool) (map[uint32]backend.DeviceBuffer, error) {
 	writtenBy := make(map[uint32]int, len(items))
 	for i, item := range items {
 		writtenBy[item.Bufs[0].UOpIdx] = i
@@ -325,7 +328,7 @@ func (d *Device) allocateBuffers(items []schedule.ExecItem, alloc *allocator, ec
 	gpuBufs := make(map[uint32]backend.DeviceBuffer, len(items)*2)
 
 	// Phase A: intermediates.
-	if d.realizeOn {
+	if scoped {
 		// Stateful realize: one persistent cached buffer per intermediate node, NO
 		// slot reuse (so no slot-aliasing hazard). Reuse buffers cached by a prior
 		// Run in this scope; allocate + cache the rest. The run loop skips the
@@ -457,8 +460,8 @@ func buildDispatchArgs(item schedule.ExecItem, wc [3]int, gpuBufs map[uint32]bac
 	return backend.DispatchArgs{WorkgroupCount: wc, Buffers: bufs, Params: params}, nil
 }
 
-// readbackOutputs reads back every buffer that is written by some kernel and
-// read by no kernel (i.e. final outputs) and decodes its bytes to float32 via
+// readbackOutputs reads back explicitly requested buffers and buffers written
+// by some kernel and read by none, then decodes their bytes to float32 via
 // DecodeBytesToFloat32. Implicit GPU sync happens here (readBuffer issues a
 // full barrier via Poll(PollWait) inside the MapAsync path).
 func readbackOutputs(items []schedule.ExecItem, gpuBufs map[uint32]backend.DeviceBuffer, ec elemCounter) (map[uint32][]float32, error) {
@@ -471,7 +474,7 @@ func readbackOutputs(items []schedule.ExecItem, gpuBufs map[uint32]backend.Devic
 	outputs := make(map[uint32][]float32)
 	for _, item := range items {
 		out := item.Bufs[0]
-		if readByAny[out.UOpIdx] {
+		if !item.RequestedOutput && readByAny[out.UOpIdx] {
 			continue
 		}
 		db := gpuBufs[out.UOpIdx]

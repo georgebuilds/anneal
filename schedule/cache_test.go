@@ -9,8 +9,8 @@ import (
 )
 
 // TestScheduleCache_HitMiss verifies that scheduling the same logical graph twice
-// produces one miss followed by one hit, and that the returned items slice is
-// pointer-identical (same backing array) on the hit.
+// produces one miss followed by one hit and returns a copy of the cached
+// items that still carries the executable AST.
 func TestScheduleCache_HitMiss(t *testing.T) {
 	schedule.ResetScheduleCache()
 
@@ -35,10 +35,11 @@ func TestScheduleCache_HitMiss(t *testing.T) {
 	if len(items1) != len(items2) {
 		t.Fatalf("cached schedule length %d != original %d", len(items2), len(items1))
 	}
-	// The returned slice must be pointer-identical (same backing array, not a copy)
-	// EXCEPT when WGSLRenderFunc is set (which forces a copy to release the arena).
-	if schedule.WGSLRenderFunc == nil && len(items1) > 0 && &items1[0] != &items2[0] {
-		t.Error("cached items slice is a copy, not the same backing array")
+	if len(items2) == 0 || !items2[0].Ast.Valid() {
+		t.Fatal("cached schedule lost the executable AST")
+	}
+	if &items1[0] == &items2[0] {
+		t.Fatal("cache hit shared the mutable item slice")
 	}
 }
 

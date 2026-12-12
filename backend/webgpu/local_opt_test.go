@@ -96,8 +96,7 @@ func TestB1_ValueOracle_LocalOpt(t *testing.T) {
 			gotDef := firstFinalOutput(t, itemsDef, resDef)
 			requireNonDegenerate(t, "default output", gotDef)
 
-			// 2. Run with OptLocal. Use a fresh arena to avoid schedule cache hit
-			// which would return items with zeroed Ast.
+			// 2. Run with OptLocal against an independently built graph.
 			a2 := uop.NewArena(65536)
 			out2 := tc.fn(a2)
 			itemsOpt := schedule.CreateSchedule(makeSink(a2, out2), "webgpu")

@@ -37,9 +37,8 @@ func SetStatefulRealize(on bool) bool {
 // concrete float32 data. Leaf tensors must have data attached via SetData()
 // before Realize is called.
 //
-// Realized data is stored in each tensor's Data() field. If multiple tensors
-// are passed, they must be independent or form a linear chain (the order of
-// output assignment follows the schedule's Kahn sort order).
+// Realized data is stored in each tensor's Data() field. A realization may
+// request both a computed tensor and a tensor that consumes its result.
 func Realize(tensors ...*Tensor) error {
 	if len(tensors) == 0 {
 		return nil
@@ -88,14 +87,7 @@ func Realize(tensors ...*Tensor) error {
 	// the original BUFFER nodes, not renamed).
 	inputs := leafInputs(tensors)
 
-	// Execute. With stateful realize on, arm the executor's per-scope buffer
-	// cache so a shared subgraph realized across separate calls runs once.
-	if statefulRealize {
-		if se, ok := DefaultExecutor.(backend.StatefulExecutor); ok {
-			se.BeginRealizeScope(a.RealizeID(), a.RealizeGen())
-		}
-	}
-	outputs, err := DefaultExecutor.Run(items, inputs)
+	outputs, err := runRealize(a, items, inputs)
 	if err != nil {
 		return fmt.Errorf("tensor: realize: %w", err)
 	}
@@ -104,6 +96,18 @@ func Realize(tensors ...*Tensor) error {
 	// gets the buffer the scheduler attributed to ITS sink src (outBufBySrc[i]).
 	assignOutputs(tensors, outBufBySrc, outputs)
 	return nil
+}
+
+func runRealize(a *uop.Arena, items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
+	if statefulRealize {
+		if scoped, ok := DefaultExecutor.(backend.ScopedExecutor); ok {
+			return scoped.RunInRealizeScope(a.RealizeID(), a.RealizeGen(), items, inputs)
+		}
+		if legacy, ok := DefaultExecutor.(backend.StatefulExecutor); ok {
+			legacy.BeginRealizeScope(a.RealizeID(), a.RealizeGen())
+		}
+	}
+	return DefaultExecutor.Run(items, inputs)
 }
 
 // RealizeWithBinding executes the computation graphs with at least one symbolic
@@ -186,9 +190,7 @@ func leafInputs(tensors []*Tensor) map[uint32][]float32 {
 // Behaviour by case:
 //   - leaf tensors keep their caller-provided data (outBufBySrc[i] == 0 sentinel);
 //   - duplicate tensors passed twice both resolve to the same buffer index;
-//   - a buffer absent from the outputs map (e.g. consumed only as a later
-//     kernel's input - should not happen for a requested output) leaves the
-//     tensor's data unchanged.
+//   - a buffer absent from the outputs map leaves the tensor's data unchanged.
 func assignOutputs(tensors []*Tensor, outBufBySrc []uint32, outputs map[uint32][]float32) {
 	for i, t := range tensors {
 		if i >= len(outBufBySrc) {

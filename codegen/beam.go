@@ -543,11 +543,30 @@ func BeamApplyToItems(items []schedule.ExecItem, exec backend.Executor, bench ba
 	result := make([]schedule.ExecItem, len(items))
 	copy(result, items)
 
+	diskMu.Lock()
+	noEntries := len(diskMap) == 0
+	diskMu.Unlock()
+	if noEntries && !searchMode {
+		return result
+	}
+
+	// Items in a schedule generally share one arena. Hash each arena once
+	// instead of walking its entire graph for every kernel on a cache hit.
+	keysByArena := make(map[*uop.Arena][]uint64)
 	for i, item := range result {
 		if !item.Ast.Valid() {
 			continue
 		}
-		sk := KernelSK(item)
+		a := item.Ast.Arena()
+		keys, ok := keysByArena[a]
+		if !ok || int(item.Ast.Index()) >= len(keys) {
+			keys = uop.StructuralKeys(a)
+			keysByArena[a] = keys
+		}
+		sk := uint64(0)
+		if idx := item.Ast.Index(); int(idx) < len(keys) {
+			sk = keys[idx]
+		}
 		skStr := fmt.Sprintf("%016x", sk)
 
 		diskMu.Lock()
