@@ -74,6 +74,18 @@ anneal web                  # serve the local studio (deep-linkable views, no te
 
 `anneal doctor` is the right first command: anneal links the platform WebGPU driver at runtime (zero-CGO), so `doctor` tells you whether a usable device is present before anything else.
 
+## What are you building with anneal?
+
+I'd love to see what you've made with anneal, whether you're training a model, bringing an ONNX model into Go, or exploring how tensor operations become GPU kernels. [Email me](mailto:george@georgebuilds.com) a link, or tell me in a sentence what anneal helped you do. If I'd like to feature your story, I'll check the wording and credit with you first.
+
+George Fernandez, George Builds
+
+If you'd like to credit anneal in your project, here's a line you can copy:
+
+```markdown
+We used [anneal](https://github.com/georgebuilds/anneal) to [describe the specific job it handled, such as visualizing fused GPU kernels].
+```
+
 ## `anneal web`
 
 `anneal web [addr]` serves a single-binary studio at `127.0.0.1:3001` by default (use `127.0.0.1:0` to auto-allocate). The studio is local-only, ships with zero telemetry and zero accounts, and is split along a single load-bearing axis: **every view that compiles runs in-browser as WASM in a Web Worker; every view that executes streams from a native SSE handler.** Eight deep-linkable views land at stable URLs:
