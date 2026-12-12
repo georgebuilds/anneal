@@ -45,8 +45,7 @@ func Get(name string) (string, error) {
 	}
 	dst := filepath.Join(root, a.Name)
 
-	// Cache hit: verify SHA, return path on match. A mismatch deletes the
-	// stale file so the next call refetches.
+	// Cache hit: verify SHA, return path on match. A mismatch triggers a refetch.
 	if ok, err := verifyFile(dst, a.SHA256); err != nil {
 		return "", err
 	} else if ok {
@@ -91,8 +90,7 @@ func cacheRoot() (string, error) {
 }
 
 // verifyFile returns (true, nil) when dst exists and its SHA-256 matches
-// want. On a mismatch it removes dst and returns (false, nil), so the
-// caller can refetch. Missing file returns (false, nil).
+// want. A missing file or mismatch returns (false, nil).
 func verifyFile(dst, want string) (bool, error) {
 	f, err := os.Open(dst)
 	if err != nil {
@@ -110,8 +108,8 @@ func verifyFile(dst, want string) (bool, error) {
 	if got == strings.ToLower(want) {
 		return true, nil
 	}
-	// Stale cache entry: drop it so the next call redownloads.
-	_ = os.Remove(dst)
+	// A successful download replaces the stale path atomically. The file
+	// we hashed may already have been replaced by a concurrent downloader.
 	return false, nil
 }
 
