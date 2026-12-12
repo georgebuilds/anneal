@@ -24,11 +24,17 @@ import (
 // handles classification (which buffer is a leaf input vs intermediate vs
 // final output) and the slot-shared allocation maximum-element calculation.
 
+// CanRunWGSL reports that pre-rendered kernels can execute without an AST.
+func (*Device) CanRunWGSL() bool { return true }
+
 // Run executes a compiled schedule on this device. Inputs and outputs are
 // keyed by Buffer.UOpIdx. Outputs include explicitly requested buffers and
 // buffers written by one kernel and read by none.
 // All Metal work funnels onto the GPU-owner goroutine.
 func (d *Device) Run(items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
+	if len(items) == 0 && d.jobs == nil {
+		return nil, nil
+	}
 	var outputs map[uint32][]float32
 	err := d.onGPU(func() error {
 		scope := d.pendingScope

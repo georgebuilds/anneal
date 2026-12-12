@@ -38,6 +38,9 @@ func TestScheduleCache_HitMiss(t *testing.T) {
 	if len(items2) == 0 || !items2[0].Ast.Valid() {
 		t.Fatal("cached schedule lost the executable AST")
 	}
+	if items1[0].CachedWGSL || !items2[0].CachedWGSL {
+		t.Fatal("expected only the cache hit to mark WGSL as cached")
+	}
 	if &items1[0] == &items2[0] {
 		t.Fatal("cache hit shared the mutable item slice")
 	}

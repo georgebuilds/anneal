@@ -154,6 +154,7 @@ type DimDispatch struct {
 // after evaluating the affine sum against the binding.
 type ExecItem struct {
 	Ast             uop.UOp
+	CachedWGSL      bool // a schedule-cache hit that already rendered WGSL
 	RequestedOutput bool // Bufs[0] was requested explicitly, even if another kernel reads it
 	Bufs            []Buffer
 	SymVars         []string
@@ -177,6 +178,7 @@ func (it *ExecItem) SetAst(ast uop.UOp) {
 	}
 	it.Ast = ast
 	it.WGSL = ""
+	it.CachedWGSL = false
 	it.LocalSize = [3]int{}
 	it.WorkgroupCount = [3]int{}
 	it.SymDispatch = [3]DimDispatch{}

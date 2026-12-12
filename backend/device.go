@@ -52,3 +52,8 @@ type StatefulExecutor interface {
 type ScopedExecutor interface {
 	RunInRealizeScope(scopeID, scopeGen uint64, items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error)
 }
+
+// WGSLCapableExecutor can replay a pre-rendered kernel without its arena AST.
+type WGSLCapableExecutor interface {
+	CanRunWGSL() bool
+}

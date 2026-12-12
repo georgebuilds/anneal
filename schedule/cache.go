@@ -82,6 +82,9 @@ func cacheStore(sink uop.UOp, device string, items []ExecItem, outBufBySrc []uin
 	// Keep the AST for interpreters and optimization passes. The cache lives
 	// inside the same arena as the AST, so this does not extend arena lifetime.
 	toStore := append([]ExecItem(nil), items...)
+	for i := range toStore {
+		toStore[i].CachedWGSL = toStore[i].WGSL != ""
+	}
 	key := arenaLocalKey{sinkIdx: sink.Index(), device: device}
 	c := extCache(sink.Arena())
 	if _, exists := c[key]; !exists {

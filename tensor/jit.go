@@ -155,11 +155,17 @@ func (j *JIT) storeCapture(tensors []*Tensor, fl []jitLeaf, symbolic bool) error
 	sink := a.New(uop.OpSink, uop.Dtypes.Void, srcs, nil, nil)
 
 	// Cache hit: items already computed and stored by the Realize call above.
-	// Items have Ast zeroed and WGSL pre-rendered by cacheStore, so they hold
-	// no arena references and will survive arena GC between training steps.
 	// outBufBySrc carries the by-identity output attribution (capture-arena
 	// buffer indices), which the executor reuses verbatim on replay.
 	items, outBufBySrc := schedule.CreateScheduleWithOutputs(sink, device)
+	if wgsl, ok := DefaultExecutor.(backend.WGSLCapableExecutor); ok && wgsl.CanRunWGSL() {
+		for i := range items {
+			if items[i].WGSL != "" {
+				// The capture can outlive the arena and its attached leaf data.
+				items[i].Ast = uop.UOp{}
+			}
+		}
+	}
 
 	cl := make([]capturedLeaf, len(fl))
 	ls := make([]int, len(fl))
@@ -187,7 +193,7 @@ func (j *JIT) replayStatic(fl []jitLeaf, tensors []*Tensor) error {
 	// Scatter-add host preprocessors already ran at the top of Realize/
 	// RealizeWithBinding (before jitDFSLeaves) so sortedIdx / perm leaves
 	// hold current data here.
-	outputs, err := DefaultExecutor.Run(j.items, j.remapInputs(fl))
+	outputs, err := runRealize(nil, j.items, j.remapInputs(fl))
 	if err != nil {
 		return fmt.Errorf("tensor: JIT replay: %w", err)
 	}

@@ -3,6 +3,7 @@ package tensor
 import (
 	"fmt"
 	"os"
+	"sync"
 
 	"github.com/georgebuilds/anneal/backend"
 	"github.com/georgebuilds/anneal/codegen"
@@ -98,16 +99,25 @@ func Realize(tensors ...*Tensor) error {
 	return nil
 }
 
+// Legacy executors set their scope separately from Run. Serialize this pair
+// with other static tensor submissions using the same legacy API.
+var legacyRealizeMu sync.Mutex
+
 func runRealize(a *uop.Arena, items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error) {
-	if statefulRealize {
-		if scoped, ok := DefaultExecutor.(backend.ScopedExecutor); ok {
-			return scoped.RunInRealizeScope(a.RealizeID(), a.RealizeGen(), items, inputs)
-		}
-		if legacy, ok := DefaultExecutor.(backend.StatefulExecutor); ok {
+	exec := DefaultExecutor
+	scoped, hasScopedRun := exec.(backend.ScopedExecutor)
+	useScope := a != nil && statefulRealize
+	if hasScopedRun && useScope {
+		return scoped.RunInRealizeScope(a.RealizeID(), a.RealizeGen(), items, inputs)
+	}
+	if legacy, ok := exec.(backend.StatefulExecutor); ok && !hasScopedRun {
+		legacyRealizeMu.Lock()
+		defer legacyRealizeMu.Unlock()
+		if useScope {
 			legacy.BeginRealizeScope(a.RealizeID(), a.RealizeGen())
 		}
 	}
-	return DefaultExecutor.Run(items, inputs)
+	return exec.Run(items, inputs)
 }
 
 // RealizeWithBinding executes the computation graphs with at least one symbolic
