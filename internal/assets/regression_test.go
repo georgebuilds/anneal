@@ -54,3 +54,18 @@ func TestDownloadCapsOversizedStreamAndCleansTempFiles(t *testing.T) {
 		}
 	}
 }
+
+func TestVerifyMismatchLeavesReplacementToPublisher(t *testing.T) {
+	dst := filepath.Join(t.TempDir(), "asset")
+	spoiled := []byte("stale")
+	if err := os.WriteFile(dst, spoiled, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if ok, err := verifyFile(dst, "incorrect digest"); err != nil || ok {
+		t.Fatalf("verifyFile = (%t, %v), want cache miss", ok, err)
+	}
+	data, err := os.ReadFile(dst)
+	if err != nil || !bytes.Equal(data, spoiled) {
+		t.Fatalf("verification changed the cache path: %q, %v", data, err)
+	}
+}

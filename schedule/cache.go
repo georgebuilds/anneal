@@ -70,32 +70,20 @@ func cacheLookup(sink uop.UOp, device string) ([]ExecItem, []uint32, bool) {
 
 // cacheStore inserts items into the arena-local cache.
 func cacheStore(sink uop.UOp, device string, items []ExecItem, outBufBySrc []uint32) {
-	var toStore []ExecItem
 	if fn := WGSLRenderFunc; fn != nil {
-		toStore = make([]ExecItem, len(items))
 		for i := range items {
-			// Populate WGSL/WS/WC in the caller's slice.
 			res := fn(items[i])
 			items[i].WGSL = res.WGSL
 			items[i].LocalSize = res.LocalSize
 			items[i].WorkgroupCount = res.WorkgroupCount
 			items[i].SymDispatch = res.SymDispatch
-
-			// Store a stripped copy in the cache.
-			toStore[i] = ExecItem{
-				Bufs:           items[i].Bufs,
-				SymVars:        items[i].SymVars,
-				WGSL:           res.WGSL,
-				LocalSize:      res.LocalSize,
-				WorkgroupCount: res.WorkgroupCount,
-				SymDispatch:    res.SymDispatch,
-				// Ast intentionally zeroed: arena reference released.
-			}
 		}
-	} else {
-		// Non-WGSL path (e.g. CPU): store as-is.
-		toStore = make([]ExecItem, len(items))
-		copy(toStore, items)
+	}
+	// Keep the AST for interpreters and optimization passes. The cache lives
+	// inside the same arena as the AST, so this does not extend arena lifetime.
+	toStore := append([]ExecItem(nil), items...)
+	for i := range toStore {
+		toStore[i].CachedWGSL = toStore[i].WGSL != ""
 	}
 	key := arenaLocalKey{sinkIdx: sink.Index(), device: device}
 	c := extCache(sink.Arena())

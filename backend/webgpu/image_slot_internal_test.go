@@ -70,7 +70,7 @@ func TestSlottedImageByteSizeRoundsUpToVec4Stride(t *testing.T) {
 
 	var bufs map[uint32]*deviceBuffer
 	err = dev.onGPU(func() error {
-		gpuBufs, aerr := dev.allocateBuffers(items, alloc, staticElems{}, "")
+		gpuBufs, aerr := dev.allocateBuffers(items, alloc, staticElems{}, "", false)
 		if aerr != nil {
 			return aerr
 		}

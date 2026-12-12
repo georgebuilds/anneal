@@ -37,12 +37,23 @@ type SymbolicExecutor interface {
 }
 
 // StatefulExecutor is an optional interface for backends that keep a per-scope
-// buffer cache across Run calls. The realize layer calls BeginRealizeScope just
-// before Run, scoped by (scopeID, scopeGen) = (arena RealizeID, RealizeGen).
+// buffer cache across Run calls. Callers must serialize the BeginRealizeScope
+// and Run pair. Backends can implement ScopedExecutor for concurrent callers.
 // Within a scope the executor reuses cached intermediate buffers and skips their
 // producer kernels, so realizing several outputs of a shared graph in separate
 // Run calls executes the shared part once. A scope or generation change frees the
 // cache, so a leaf data change (which bumps RealizeGen) never serves stale data.
 type StatefulExecutor interface {
 	BeginRealizeScope(scopeID, scopeGen uint64)
+}
+
+// ScopedExecutor runs a schedule with its cache scope and generation supplied
+// as part of the same call. Realize passes the arena's RealizeID and RealizeGen.
+type ScopedExecutor interface {
+	RunInRealizeScope(scopeID, scopeGen uint64, items []schedule.ExecItem, inputs map[uint32][]float32) (map[uint32][]float32, error)
+}
+
+// WGSLCapableExecutor can replay a pre-rendered kernel without its arena AST.
+type WGSLCapableExecutor interface {
+	CanRunWGSL() bool
 }

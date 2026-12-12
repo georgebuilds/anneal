@@ -11,8 +11,7 @@ import (
 )
 
 func init() {
-	// Wire the WGSL renderer into the schedule cache so cacheStore can pre-render
-	// and zero Ast, releasing the arena reference before storing.
+	// Wire the WGSL renderer into the schedule cache to pre-render WGSL.
 	schedule.WGSLRenderFunc = RenderWGSL
 }
 

@@ -212,7 +212,7 @@ func TestApplyOpts_InvalidatesPrerenderedWGSL(t *testing.T) {
 		t.Errorf("no-op opt sequence cleared the pre-rendered WGSL - schedule-cache fast path lost")
 	}
 
-	// Zeroed-Ast items (schedule-cache hits release the arena reference) pass
+	// Pre-rendered items supplied without an AST pass
 	// through ApplyOpts untouched.
 	zeroed := item
 	zeroed.Ast = uop.UOp{}

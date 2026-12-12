@@ -48,7 +48,7 @@ func TestGet_BadStatus(t *testing.T) {
 }
 
 // TestGet_StaleCacheRefetch seeds the cache with wrong bytes; verifyFile must
-// drop the stale file (returning false) and Get must refetch the correct ones.
+// report a cache miss and Get must atomically replace the stale file.
 func TestGet_StaleCacheRefetch(t *testing.T) {
 	body := []byte("the canonical bytes")
 	mux := http.NewServeMux()

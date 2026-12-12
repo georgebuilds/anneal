@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"runtime"
+	"sync"
 
 	"github.com/gogpu/gputypes"
 	"github.com/gogpu/wgpu"
@@ -52,25 +53,16 @@ type Device struct {
 	renderer renderer
 	compiler *compiler
 
-	// jobs delivers closures to the GPU-owner goroutine. Closed by Close, which
-	// terminates the owner goroutine (and thereby its locked OS thread).
-	jobs chan gpuJob
+	// jobs delivers closures to the GPU-owner goroutine. jobsMu serializes
+	// shutdown with submission, and jobs itself is immutable after Open.
+	jobs   chan gpuJob
+	jobsMu sync.RWMutex
+	closed bool
 
-	// ── Stateful realize cache (opt-in, set up by BeginRealizeScope) ──────────
-	// When realizeOn is set for a Run, intermediate (slotted) buffers are
-	// allocated persistently (one per node, NO slot reuse) and cached by node
-	// UOpIdx in realizeCache, so a later Run in the same scope reuses them and
-	// skips their producer kernels. The cache is scoped by (realizeScopeID,
-	// realizeScopeGen): a change frees the whole cache. All fields below are
-	// touched only on the GPU-owner goroutine except realizeOn / pendingScope*,
-	// which BeginRealizeScope sets just before the Run that consumes them (the
-	// jobs-channel send to the owner goroutine is the happens-before barrier).
-	realizeOn       bool
-	pendingScopeID  uint64
-	pendingScopeGen uint64
-	realizeScopeID  uint64
-	realizeScopeGen uint64
-	realizeCache    map[uint32]*deviceBuffer
+	// Stateful realize cache. All fields below belong to the GPU owner.
+	pendingScope *realizeScope // compatibility for BeginRealizeScope + Run
+	cachedScope  realizeScope
+	realizeCache map[uint32]*deviceBuffer
 }
 
 // gpuJob is a unit of Metal-touching work handed to the GPU-owner goroutine.
@@ -105,6 +97,16 @@ func (d *Device) gpuOwnerLoop() {
 // returning fn's error. Must NOT be called from within a job already running on
 // the owner goroutine (it would deadlock).
 func (d *Device) onGPU(fn func() error) error {
+	d.jobsMu.RLock()
+	defer d.jobsMu.RUnlock()
+	if d.closed || d.jobs == nil {
+		return errors.New("webgpu: device is closed")
+	}
+	return d.submitGPU(fn)
+}
+
+// submitGPU sends work while the caller holds jobsMu.
+func (d *Device) submitGPU(fn func() error) error {
 	j := gpuJob{fn: fn, done: make(chan error, 1)}
 	d.jobs <- j
 	return <-j.done
@@ -162,7 +164,12 @@ func Open() (*Device, error) {
 
 // Close releases all GPU resources and terminates the GPU-owner goroutine.
 func (d *Device) Close() {
-	_ = d.onGPU(func() error {
+	d.jobsMu.Lock()
+	defer d.jobsMu.Unlock()
+	if d.closed || d.jobs == nil {
+		return
+	}
+	_ = d.submitGPU(func() error {
 		d.freeRealizeCacheLocked()
 		if d.compiler != nil {
 			d.compiler.releaseAll()
@@ -178,6 +185,7 @@ func (d *Device) Close() {
 		}
 		return nil
 	})
+	d.closed = true
 	close(d.jobs) // owner goroutine exits → its locked OS thread is terminated
 }
 

@@ -544,7 +544,7 @@ func BeamApplyToItems(items []schedule.ExecItem, exec backend.Executor, bench ba
 	copy(result, items)
 
 	for i, item := range result {
-		if !item.Ast.Valid() {
+		if item.CachedWGSL || !item.Ast.Valid() {
 			continue
 		}
 		sk := KernelSK(item)
