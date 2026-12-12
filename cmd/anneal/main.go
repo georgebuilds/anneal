@@ -3,12 +3,27 @@ package main
 import (
 	"fmt"
 	"os"
+	"runtime/debug"
 
 	// Import examples package to trigger init() registrations.
 	_ "github.com/georgebuilds/anneal/examples"
 )
 
-const version = "0.0.0-dev"
+var version = versionFromBuildInfo(debug.ReadBuildInfo())
+
+func versionFromBuildInfo(info *debug.BuildInfo, ok bool) string {
+	const developmentVersion = "0.0.0-dev"
+	if !ok || info.Main.Version == "" || info.Main.Version == "(devel)" {
+		return developmentVersion
+	}
+	// Go can derive a module version from VCS when building a local checkout.
+	for _, setting := range info.Settings {
+		if setting.Key == "vcs" {
+			return developmentVersion
+		}
+	}
+	return info.Main.Version
+}
 
 const usageText = `anneal - a tensor compiler. Gradients are just rewrites.
 
