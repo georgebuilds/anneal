@@ -1,0 +1,63 @@
+/* Shared Pages credit. Keep product navigation and typography page-specific. */
+.gb-link {
+    display: inline-flex;
+    align-items: center;
+}
+
+.gb-abbr, .gb-full {
+    display: inline-block;
+    overflow: hidden;
+    white-space: nowrap;
+    transition: max-width 0.42s cubic-bezier(0.22, 0.9, 0.25, 1), opacity 0.25s ease;
+}
+.gb-abbr { max-width: 4ch; opacity: 1; }
+.gb-full { max-width: 0; opacity: 0; }
+.gb-link:is(:hover, :focus-visible) .gb-abbr { max-width: 0; opacity: 0; }
+.gb-link:is(:hover, :focus-visible) .gb-full { max-width: 14ch; opacity: 1; }
+.gb-link:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 2px;
+}
+
+@media (hover: none), (pointer: coarse) {
+    .gb-abbr { display: none; }
+    .gb-full { max-width: 14ch; opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    .gb-link, .gb-abbr, .gb-full { transition: none !important; }
+}
+
+footer.publisher-footer {
+    --text: #efe7d7;
+    --muted: #c5cadd;
+    --faint: #a4b2d4;
+    background-color: #0a0f24;
+    background-image:
+        radial-gradient(circle at 77% 18%, #efe7d766 1px, transparent 1.8px),
+        radial-gradient(circle at 46% 33%, #a4b2d449 1px, transparent 1.8px),
+        radial-gradient(circle at 92% 47%, #a4b2d449 1px, transparent 1.8px),
+        radial-gradient(circle at 68% 61%, #a4b2d449 1px, transparent 1.8px),
+        radial-gradient(circle at 85% 79%, #efe7d766 1px, transparent 1.8px),
+        radial-gradient(circle at 28% 86%, #a4b2d449 1px, transparent 1.8px);
+    background-size: min(34%, 340px) 100%;
+    background-position: right;
+    background-repeat: no-repeat;
+}
+
+/* Give the expanded credit its own row wherever the controls need the space. */
+@media (max-width: 600px) {
+    header:has(> .brand), header.site:has(> .brand) {
+        flex-direction: column;
+        align-items: flex-start;
+        justify-content: center;
+        height: 76px;
+        padding-inline: 1rem;
+    }
+    header nav, header.site nav {
+        height: 44px;
+        gap: 0.75rem;
+    }
+    .modelbar { top: 78px; }
+    section.step { scroll-margin-top: 154px; }
+}
