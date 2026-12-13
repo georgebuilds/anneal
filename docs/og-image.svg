@@ -76,9 +76,11 @@
   <line x1="490" y1="545" x2="1130" y2="545" stroke="#5C544D" stroke-width="1"/>
 
   <!-- Footer attribution -->
-  <text x="490" y="580"
+  <text x="490" y="598"
         font-family="'Courier New', Courier, monospace"
-        font-size="18" fill="#5C544D">georgebuilds / anneal · v0.1 · agpl-3.0</text>
+        font-size="48" font-weight="bold" fill="#E8E2DA">georgebuilds / anneal.</text>
+
+  <text x="172" y="598" font-family="monospace" font-size="24" fill="#B8ADA3">AGPL-3.0</text>
 
   <!-- Border frame (subtle) -->
   <rect x="1" y="1" width="1198" height="628"

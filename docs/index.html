@@ -69,7 +69,7 @@
         <meta property="og:image:height" content="630" />
         <meta
             property="og:image:alt"
-            content="anneal: a machine learning compiler in Go."
+            content="anneal, a Go tensor compiler. Teal and ember paths meet at a gold node beside the anneal wordmark. Credit: georgebuilds / anneal."
         />
         <meta property="og:locale" content="en_US" />
         <meta property="og:locale:alternate" content="es_ES" />
@@ -91,7 +91,7 @@
         />
         <meta
             name="twitter:image:alt"
-            content="anneal: a machine learning compiler in Go"
+            content="anneal, a Go tensor compiler. Teal and ember paths meet at a gold node beside the anneal wordmark. Credit: georgebuilds / anneal."
         />
 
         <!-- Theme / appearance ----------------------------------------- -->
@@ -315,32 +315,6 @@
                 color: var(--text);
             }
 
-            .gb-abbr,
-            .gb-full {
-                display: inline-block;
-                overflow: hidden;
-                white-space: nowrap;
-                max-width: 0;
-                opacity: 0;
-                transition:
-                    max-width 0.42s cubic-bezier(0.22, 0.9, 0.25, 1),
-                    opacity 0.25s ease;
-            }
-            .gb-abbr {
-                max-width: 4ch;
-                opacity: 1;
-            }
-            .gb-link:hover .gb-abbr,
-            .gb-link:focus-visible .gb-abbr {
-                max-width: 0;
-                opacity: 0;
-            }
-            .gb-link:hover .gb-full,
-            .gb-link:focus-visible .gb-full {
-                max-width: 14ch;
-                opacity: 1;
-                transition-delay: 0.04s;
-            }
 
             .brand-sep {
                 color: var(--faint);
@@ -1188,6 +1162,7 @@
                 }
             }
         </style>
+        <link rel="stylesheet" href="publisher.css" />
     </head>
     <body>
         <a href="#main-content" class="skip-link" data-i18n="skip"
@@ -1201,13 +1176,13 @@
                 <a
                     class="gb-link"
                     href="https://georgebuilds.github.io/"
-                    aria-label="georgebuilds: home"
+                    aria-label="George Builds homepage"
                 >
-                    <span class="gb-abbr">gb</span
-                    ><span class="gb-full">georgebuilds</span>
+                    <span class="gb-abbr" aria-hidden="true">gb</span
+                    ><span class="gb-full" aria-hidden="true">georgebuilds</span>
                 </a>
                 <span class="brand-sep" aria-hidden="true">/</span>
-                <span class="proj-name">anneal</span>
+                <span class="proj-name">anneal.</span>
             </div>
             <nav aria-label="site navigation">
                 <a href="tutorial/" data-i18n="nav.learn">learn</a>
@@ -1836,18 +1811,15 @@
 
         <!-- ─── Footer ───────────────────────────────────────────────── -->
 
-        <footer>
+        <footer class="site publisher-footer">
             <div class="brand">
                 <a
                     class="gb-link"
                     href="https://georgebuilds.github.io/"
-                    aria-label="georgebuilds: home"
-                >
-                    <span class="gb-abbr">gb</span
-                    ><span class="gb-full">georgebuilds</span>
-                </a>
+                    aria-label="George Builds homepage"
+                >georgebuilds</a>
                 <span class="brand-sep" aria-hidden="true">/</span>
-                <span class="proj-name" style="font-size: inherit">anneal</span>
+                <span class="proj-name" style="font-size: inherit">anneal.</span>
             </div>
             <div class="footer-right">
                 <a href="https://github.com/georgebuilds/anneal/releases/latest" data-i18n="footer.release">latest release</a>
@@ -1897,6 +1869,7 @@
                         "nav.github": "github",
                         "lang.switch": "ES",
                         "lang.label": "Switch to Spanish",
+                        "publisher.home": "George Builds homepage",
                         "theme.to-light": "Switch to light mode",
                         "theme.to-dark": "Switch to dark mode",
                         "page.title": "anneal: a machine learning compiler in Go",
@@ -2010,6 +1983,7 @@
                         "nav.github": "github",
                         "lang.switch": "EN",
                         "lang.label": "Cambiar a inglés",
+                        "publisher.home": "Página de inicio de George Builds",
                         "theme.to-light": "Cambiar a modo claro",
                         "theme.to-dark": "Cambiar a modo oscuro",
                         "page.title":
@@ -2186,6 +2160,9 @@
                 function applyLang(lang) {
                     document.documentElement.lang = lang;
                     document.title = T[lang]["page.title"];
+                    document.querySelectorAll(".gb-link").forEach(function (link) {
+                        link.setAttribute("aria-label", T[lang]["publisher.home"]);
+                    });
 
                     document
                         .querySelectorAll("[data-i18n]")

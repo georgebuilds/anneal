@@ -66,7 +66,7 @@
         <meta property="og:image:height" content="630" />
         <meta
             property="og:image:alt"
-            content="anneal: a machine learning compiler in Go."
+            content="anneal, a Go tensor compiler. Teal and ember paths meet at a gold node beside the anneal wordmark. Credit: georgebuilds / anneal."
         />
         <meta property="og:locale" content="en_US" />
 
@@ -87,7 +87,7 @@
         />
         <meta
             name="twitter:image:alt"
-            content="anneal: a machine learning compiler in Go"
+            content="anneal, a Go tensor compiler. Teal and ember paths meet at a gold node beside the anneal wordmark. Credit: georgebuilds / anneal."
         />
 
         <!-- Structured data -------------------------------------------- -->
@@ -207,26 +207,6 @@
                 text-decoration: none;
             }
             header.site .gb-link:hover { color: var(--text); }
-            .gb-abbr,
-            .gb-full {
-                display: inline-block;
-                overflow: hidden;
-                white-space: nowrap;
-                max-width: 0;
-                opacity: 0;
-                transition:
-                    max-width 0.42s cubic-bezier(0.22, 0.9, 0.25, 1),
-                    opacity 0.25s ease;
-            }
-            .gb-abbr { max-width: 4ch; opacity: 1; }
-            .gb-link:hover .gb-abbr,
-            .gb-link:focus-visible .gb-abbr { max-width: 0; opacity: 0; }
-            .gb-link:hover .gb-full,
-            .gb-link:focus-visible .gb-full {
-                max-width: 14ch;
-                opacity: 1;
-                transition-delay: 0.04s;
-            }
             header.site .brand-sep {
                 color: var(--faint);
                 margin: 0 0.35em;
@@ -319,11 +299,16 @@
             /* Floats over the content in the bottom-left of the viewport. Sage
                cream is deliberately NOT teal / ember / gold so the three
                pass-meaning hues on the graph stay unambiguous. */
-            .sticky {
-                position: fixed;
+            .demo-note-position {
+                position: sticky;
                 bottom: 20px;
-                left: 20px;
+                height: 0;
                 z-index: 90;
+            }
+            .sticky {
+                position: absolute;
+                bottom: 0;
+                left: 20px;
                 background: #ecf1d6;
                 color: #2a3019;
                 border: 1px solid #b6c194;
@@ -440,6 +425,7 @@
             }
             footer.site a:hover { color: var(--text); }
         </style>
+        <link rel="stylesheet" href="../publisher.css" />
     </head>
     <body>
         <a href="#main-content" class="skip-link">skip to main content</a>
@@ -449,13 +435,13 @@
                 <a
                     class="gb-link"
                     href="https://georgebuilds.github.io/"
-                    aria-label="georgebuilds: home"
+                    aria-label="George Builds homepage"
                 >
-                    <span class="gb-abbr">gb</span
-                    ><span class="gb-full">georgebuilds</span>
+                    <span class="gb-abbr" aria-hidden="true">gb</span
+                    ><span class="gb-full" aria-hidden="true">georgebuilds</span>
                 </a>
                 <span class="brand-sep" aria-hidden="true">/</span>
-                <a class="proj-name" href="../" style="text-decoration:none">anneal</a>
+                <a class="proj-name" href="../" style="text-decoration:none">anneal.</a>
                 <span class="brand-sep" aria-hidden="true">/</span>
                 <span class="proj-name">visualizer demo</span>
             </div>
@@ -481,35 +467,6 @@
         </header>
 
         <main class="demo" id="main-content">
-            <aside
-                class="sticky"
-                id="sticky-note"
-                role="note"
-                aria-label="demo annotation"
-            >
-                <button
-                    class="sticky-close"
-                    id="sticky-close"
-                    aria-label="dismiss demo note"
-                    title="dismiss"
-                    type="button"
-                >
-                    ×
-                </button>
-                <span class="sticky-label">demo · captured trace</span>
-                <p>
-                    This browser view replays a captured compilation of a small
-                    MLP. No GPU or installation is required. Shown: one forward and backward pass, plus the
-                    scheduler's kernel fusion. Commit
-                    <strong>e66de45</strong>, generated
-                    <strong>2026-06-01</strong>. Teal is the forward pass,
-                    ember is the backward pass, gold marks the 7 kernels the
-                    scheduler formed at each reduce boundary, with 5 epilogues
-                    fused across the forward/backward seam. Run it yourself
-                    from the CLI (see <a class="cli-jump" href="../#cli">&gt;cli</a>).
-                </p>
-            </aside>
-
             <p class="tut-callout">
                 New here? Start with the <a href="../tutorial/">tutorial</a>.
             </p>
@@ -633,18 +590,46 @@
             </footer>
         </main>
 
-        <footer class="site">
+        <div class="demo-note-position">
+            <aside
+                class="sticky"
+                id="sticky-note"
+                role="note"
+                aria-label="demo annotation"
+            >
+                <button
+                    class="sticky-close"
+                    id="sticky-close"
+                    aria-label="dismiss demo note"
+                    title="dismiss"
+                    type="button"
+                >
+                    ×
+                </button>
+                <span class="sticky-label">demo · captured trace</span>
+                <p>
+                    This browser view replays a captured compilation of a small
+                    MLP. No GPU or installation is required. Shown: one forward and backward pass, plus the
+                    scheduler's kernel fusion. Commit
+                    <strong>e66de45</strong>, generated
+                    <strong>2026-06-01</strong>. Teal is the forward pass,
+                    ember is the backward pass, gold marks the 7 kernels the
+                    scheduler formed at each reduce boundary, with 5 epilogues
+                    fused across the forward/backward seam. Run it yourself
+                    from the CLI (see <a class="cli-jump" href="../#cli">&gt;cli</a>).
+                </p>
+            </aside>
+        </div>
+
+        <footer class="site publisher-footer">
             <div>
                 <a
                     class="gb-link"
                     href="https://georgebuilds.github.io/"
-                    aria-label="georgebuilds: home"
-                >
-                    <span class="gb-abbr">gb</span
-                    ><span class="gb-full">georgebuilds</span>
-                </a>
+                    aria-label="George Builds homepage"
+                >georgebuilds</a>
                 <span class="brand-sep" aria-hidden="true">/</span>
-                <a href="../">anneal</a>
+                <a href="../">anneal.</a>
             </div>
             <button
                 class="sticky-restore"
@@ -657,7 +642,7 @@
                 demo note
             </button>
             <div class="right">
-                <span>v0.1 · agpl-3.0</span>
+                <span>agpl-3.0</span>
                 <a
                     href="https://github.com/georgebuilds/anneal"
                     target="_blank"
