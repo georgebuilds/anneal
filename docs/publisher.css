@@ -29,10 +29,11 @@
 }
 
 footer.publisher-footer {
+    --bg: #0a0f24;
     --text: #efe7d7;
     --muted: #c5cadd;
     --faint: #a4b2d4;
-    background-color: #0a0f24;
+    background-color: var(--bg);
     background-image:
         radial-gradient(circle at 77% 18%, #efe7d766 1px, transparent 1.8px),
         radial-gradient(circle at 46% 33%, #a4b2d449 1px, transparent 1.8px),
@@ -46,12 +47,14 @@ footer.publisher-footer {
 }
 
 /* Give the expanded credit its own row wherever the controls need the space. */
-@media (max-width: 600px) {
-    header:has(> .brand), header.site:has(> .brand) {
+@media (max-width: 680px) {
+    body > header, body > header.site {
         flex-direction: column;
         align-items: flex-start;
         justify-content: center;
-        height: 76px;
+        gap: 0;
+        height: auto;
+        min-height: 76px;
         padding-inline: 1rem;
     }
     header nav, header.site nav {

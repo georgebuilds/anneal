@@ -299,11 +299,16 @@
             /* Floats over the content in the bottom-left of the viewport. Sage
                cream is deliberately NOT teal / ember / gold so the three
                pass-meaning hues on the graph stay unambiguous. */
-            .sticky {
-                position: fixed;
+            .demo-note-position {
+                position: sticky;
                 bottom: 20px;
-                left: 20px;
+                height: 0;
                 z-index: 90;
+            }
+            .sticky {
+                position: absolute;
+                bottom: 0;
+                left: 20px;
                 background: #ecf1d6;
                 color: #2a3019;
                 border: 1px solid #b6c194;
@@ -462,35 +467,6 @@
         </header>
 
         <main class="demo" id="main-content">
-            <aside
-                class="sticky"
-                id="sticky-note"
-                role="note"
-                aria-label="demo annotation"
-            >
-                <button
-                    class="sticky-close"
-                    id="sticky-close"
-                    aria-label="dismiss demo note"
-                    title="dismiss"
-                    type="button"
-                >
-                    ×
-                </button>
-                <span class="sticky-label">demo · captured trace</span>
-                <p>
-                    This browser view replays a captured compilation of a small
-                    MLP. No GPU or installation is required. Shown: one forward and backward pass, plus the
-                    scheduler's kernel fusion. Commit
-                    <strong>e66de45</strong>, generated
-                    <strong>2026-06-01</strong>. Teal is the forward pass,
-                    ember is the backward pass, gold marks the 7 kernels the
-                    scheduler formed at each reduce boundary, with 5 epilogues
-                    fused across the forward/backward seam. Run it yourself
-                    from the CLI (see <a class="cli-jump" href="../#cli">&gt;cli</a>).
-                </p>
-            </aside>
-
             <p class="tut-callout">
                 New here? Start with the <a href="../tutorial/">tutorial</a>.
             </p>
@@ -613,6 +589,37 @@
                 </nav>
             </footer>
         </main>
+
+        <div class="demo-note-position">
+            <aside
+                class="sticky"
+                id="sticky-note"
+                role="note"
+                aria-label="demo annotation"
+            >
+                <button
+                    class="sticky-close"
+                    id="sticky-close"
+                    aria-label="dismiss demo note"
+                    title="dismiss"
+                    type="button"
+                >
+                    ×
+                </button>
+                <span class="sticky-label">demo · captured trace</span>
+                <p>
+                    This browser view replays a captured compilation of a small
+                    MLP. No GPU or installation is required. Shown: one forward and backward pass, plus the
+                    scheduler's kernel fusion. Commit
+                    <strong>e66de45</strong>, generated
+                    <strong>2026-06-01</strong>. Teal is the forward pass,
+                    ember is the backward pass, gold marks the 7 kernels the
+                    scheduler formed at each reduce boundary, with 5 epilogues
+                    fused across the forward/backward seam. Run it yourself
+                    from the CLI (see <a class="cli-jump" href="../#cli">&gt;cli</a>).
+                </p>
+            </aside>
+        </div>
 
         <footer class="site publisher-footer">
             <div>
