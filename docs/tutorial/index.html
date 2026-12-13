@@ -629,10 +629,6 @@
                         </div>
                         <div class="term-body">
                             <div><span class="t-p">$</span> <span class="t-cmd">go install github.com/georgebuilds/anneal/cmd/anneal@latest</span></div>
-                            <span class="t-out">go: downloading github.com/georgebuilds/anneal v0.2.1</span>
-                            <span class="t-gap"></span>
-                            <div><span class="t-p">$</span> <span class="t-cmd">anneal --version</span></div>
-                            <span class="t-out">anneal v0.2.1 (commit e2bfee1, go1.26.3)</span>
                         </div>
                     </div>
 
@@ -804,39 +800,38 @@
                     <p class="step-label"><span class="num">03</span><span>check gpu</span></p>
                     <h2 class="step-heading">Confirm a WebGPU adapter is reachable.</h2>
                     <p class="intent">
-                        <code>anneal doctor</code> probes for a WebGPU adapter on your platform and prints the device info it finds. Run this before anything else; it tells you in two seconds whether the rest of the course can succeed.
+                        <code>anneal doctor</code> probes for a WebGPU adapter on your platform and prints the device info it finds. Look for <code>status: ready</code> before starting GPU training.
                     </p>
 
-                    <div class="variant" data-model="mlp"><p class="intent" style="margin-top:0">For MLP, the only line that matters is <code>status: ok</code>. Any backend (Metal, Vulkan, DX12) works; the model fits in any device's buffer limits.</p></div>
-                    <div class="variant" data-model="conv"><p class="intent" style="margin-top:0">For ConvNet, the only line that matters is <code>status: ok</code>. Any backend works; the network is small enough to fit anywhere.</p></div>
-                    <div class="variant" data-model="nanogpt"><p class="intent" style="margin-top:0">For nanoGPT, you want <code>status: ok</code> and a reasonable <code>max buffer size</code> (anything in the GB range is fine). The model is small; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
-                    <div class="variant" data-model="llama"><p class="intent" style="margin-top:0">For Llama, you want <code>status: ok</code> and a reasonable <code>max buffer size</code> (anything in the GB range is fine). The model is the same size as nanoGPT; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
-                    <div class="variant" data-model="bert"><p class="intent" style="margin-top:0">For BERT, you want <code>status: ok</code> and a reasonable <code>max buffer size</code> (anything in the GB range is fine). The model is the same size as nanoGPT; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
-                    <div class="variant" data-model="vit"><p class="intent" style="margin-top:0">For ViT, the only line that matters is <code>status: ok</code>. Any backend works; the model fits in any device's buffer limits (about 80K parameters total, dominated by the patch projection and two encoder blocks).</p></div>
-                    <div class="variant" data-model="resnet9"><p class="intent" style="margin-top:0">For ResNet-9, check that <code>max buffer size</code> comfortably exceeds the largest activation: at the canonical 64/128/256/512 channels, the layer3 stage produces a [B, 512, 4, 4] tensor (32 KB per sample, 1 MB at B=32). The whole model and its activations fit easily on any discrete GPU; the binding constraint at present is the WGSL codegen on very-deep backward graphs, not buffer pressure.</p></div>
-                    <div class="variant" data-model="gpt2"><p class="intent" style="margin-top:0">For GPT-2, check that <code>max buffer size</code> is comfortably above the largest single weight tensor (the FP32 embedding is about 154 MB). On Apple Silicon and most discrete GPUs this is automatic; on low-end integrated GPUs it can be the binding constraint.</p></div>
-                    <div class="variant" data-model="moe"><p class="intent" style="margin-top:0">For MoE, you want <code>status: ok</code> and a reasonable <code>max buffer size</code> (anything in the GB range is fine). The model is the same size as nanoGPT with several parallel expert FFNs; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
-                    <div class="variant" data-model="dit"><p class="intent" style="margin-top:0">For DiT, you want <code>status: ok</code> on a real adapter: training runs on the GPU only. The diffusion backward pass does not yet realize on the pure-Go CPU interpreter (a known backend limitation), so <code>--device=cpu</code> covers the forward path but not <code>anneal train dit</code>. The binding constraint is the WGSL backward surface, not buffer size.</p></div>
-                    <div class="variant" data-model="meanflow"><p class="intent" style="margin-top:0">For MeanFlow, you want <code>status: ok</code> on a real adapter: training runs on the GPU only. It reuses the DiT backbone (whose backward does not yet realize on the pure-Go CPU interpreter), and the continuous-time embedding adds a <code>Sin</code> the CPU path does not realize either, so <code>anneal train meanflow</code> is GPU-only. The binding constraint is the WGSL surface, not buffer size.</p></div>
+                    <div class="variant" data-model="mlp"><p class="intent" style="margin-top:0">For MLP, the only line that matters is <code>status: ready</code>. Any backend (Metal, Vulkan, DX12) works; the model fits in any device's buffer limits.</p></div>
+                    <div class="variant" data-model="conv"><p class="intent" style="margin-top:0">For ConvNet, the only line that matters is <code>status: ready</code>. Any backend works; the network is small enough to fit anywhere.</p></div>
+                    <div class="variant" data-model="nanogpt"><p class="intent" style="margin-top:0">For nanoGPT, you want <code>status: ready</code>. The model is small; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
+                    <div class="variant" data-model="llama"><p class="intent" style="margin-top:0">For Llama, you want <code>status: ready</code>. The model is the same size as nanoGPT; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
+                    <div class="variant" data-model="bert"><p class="intent" style="margin-top:0">For BERT, you want <code>status: ready</code>. The model is the same size as nanoGPT; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
+                    <div class="variant" data-model="vit"><p class="intent" style="margin-top:0">For ViT, the only line that matters is <code>status: ready</code>. Any backend works; the model fits in any device's buffer limits (about 80K parameters total, dominated by the patch projection and two encoder blocks).</p></div>
+                    <div class="variant" data-model="resnet9"><p class="intent" style="margin-top:0">For ResNet-9, allow device memory for the largest activation: at the canonical 64/128/256/512 channels, the layer3 stage produces a [B, 512, 4, 4] tensor (32 KB per sample, 1 MB at B=32). The whole model and its activations fit easily on any discrete GPU; the binding constraint at present is the WGSL codegen on very-deep backward graphs, not buffer pressure.</p></div>
+                    <div class="variant" data-model="gpt2"><p class="intent" style="margin-top:0">For GPT-2, allow device memory for the largest single weight tensor (the FP32 embedding is about 154 MB). On Apple Silicon and most discrete GPUs this is automatic; on low-end integrated GPUs it can be the binding constraint.</p></div>
+                    <div class="variant" data-model="moe"><p class="intent" style="margin-top:0">For MoE, you want <code>status: ready</code>. The model is the same size as nanoGPT with several parallel expert FFNs; the wall-time in step 04 is dominated by kernel compile and dispatch, not buffer pressure.</p></div>
+                    <div class="variant" data-model="dit"><p class="intent" style="margin-top:0">For DiT, you want <code>status: ready</code> on a real adapter: training runs on the GPU only. The diffusion backward pass does not yet realize on the pure-Go CPU interpreter (a known backend limitation), so <code>--device=cpu</code> covers the forward path but not <code>anneal train dit</code>. The binding constraint is the WGSL backward surface, not buffer size.</p></div>
+                    <div class="variant" data-model="meanflow"><p class="intent" style="margin-top:0">For MeanFlow, you want <code>status: ready</code> on a real adapter: training runs on the GPU only. It reuses the DiT backbone (whose backward does not yet realize on the pure-Go CPU interpreter), and the continuous-time embedding adds a <code>Sin</code> the CPU path does not realize either, so <code>anneal train meanflow</code> is GPU-only. The binding constraint is the WGSL surface, not buffer size.</p></div>
 
                     <div class="terminal" role="region" aria-label="doctor command">
                         <div class="term-bar"><div class="dot"></div><div class="dot"></div><div class="dot"></div><button class="term-copy" data-copy="anneal doctor" aria-label="copy doctor command">copy</button></div>
                         <div class="term-body">
                             <div><span class="t-p">$</span> <span class="t-cmd">anneal doctor</span></div>
-                            <span class="t-out">webgpu adapter: <span class="t-fwd">Apple M3 Max</span> (metal)</span>
-                            <span class="t-out">backend type: <span class="t-fwd">Metal</span></span>
-                            <span class="t-out">device features: shader-f16, timestamp-query</span>
-                            <span class="t-out">max buffer size: 2147483648 (2 GiB)</span>
-                            <span class="t-out">status: <span class="t-fsd">ok</span></span>
+                            <span class="t-out">device: <span class="t-fwd">Apple M3 Max</span></span>
+                            <span class="t-out">backend: <span class="t-fwd">Metal</span></span>
+                            <span class="t-out">shader-f16: yes</span>
+                            <span class="t-out">status: <span class="t-fsd">ready</span></span>
                         </div>
                     </div>
 
-                    <div class="compare"><span class="tag">no GPU?</span> A WebGPU adapter is required for the GPU path. You can still follow along on the pure-Go CPU interpreter: add <code>--device=cpu</code> to any <code>anneal train</code> command. It is slower, but it runs anywhere and is the value oracle the GPU path is checked against.</div>
+                    <div class="compare"><span class="tag">no GPU?</span> If doctor reports <code>no WebGPU adapter found</code>, <a class="inline" href="../visualizer-demo/">inspect the captured MLP trace</a>. Step through its forward graph, gradients, and scheduled kernels in your browser without a GPU or CLI. To train the small MLP locally on CPU, run <code>anneal train mlp --device=cpu</code>.</div>
 
                     <details class="why">
                         <summary>What does <code>doctor</code> actually check?</summary>
                         <div class="body">
-                            <p>It opens a real WebGPU instance, requests an adapter and device, and reports back the adapter name, backend type (Metal, Vulkan, or DX12), device features (notably <code>shader-f16</code>, which gates the f16 path), and the platform's max buffer size. No kernel runs; this is a connectivity probe.</p>
+                            <p>It opens a real WebGPU instance, requests an adapter and device, and reports back the adapter name, platform backend and <code>shader-f16</code> support. No kernel runs; this is a connectivity probe.</p>
                         </div>
                     </details>
                 </section>
@@ -1006,7 +1001,7 @@
                             <div class="c-body"><p>RMSNorm, RoPE, grouped-query attention, and SwiGLU are the primitives that became universal across small open models from 2024 onward (Llama, Qwen, Gemma). This lesson is the cleanest way to see them as working, gradient-checked code rather than equations: every primitive is finite-difference-checked against its analytic gradient on both the CPU interpreter and the GPU.</p></div>
                             <p class="c-deeper"><b>papers:</b> RoPE (Su et&nbsp;al., 2021), GQA (Ainslie et&nbsp;al., 2023), SwiGLU (Shazeer, 2020), RMSNorm (Zhang &amp; Sennrich, 2019). <b>source:</b> <a href="https://github.com/georgebuilds/anneal/tree/main/tensor/nn">tensor/nn</a>.</p>
                         </div>
-                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to step through the same forward / backward / fused-kernel pipeline on the modern-decoder primitive stack.</p>
+                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to compare the captured MLP pipeline.</p>
                     </div>
 
                     <div class="variant" data-model="bert">
@@ -1036,7 +1031,7 @@
                             <div class="c-body"><p>The single change that separates BERT from nanoGPT is the attention mask. nanoGPT applies a causal mask, so position i can attend only to positions up to i; BERT uses an all-ones mask, so every position attends to the whole sequence at once. That bidirectional view is why BERT trains by masked language modeling rather than next-token prediction: if the model could already see the token to its right, predicting it would be trivial, so instead you hide a fraction of the tokens and score only the recovered ones. The intuition is fill-in-the-blank: to guess a missing word well, you have to read the whole sentence.</p></div>
                             <p class="c-deeper"><b>paper:</b> Devlin et&nbsp;al., "BERT: Pre-training of Deep Bidirectional Transformers for Language Understanding" (2018). <b>source:</b> <a href="https://github.com/georgebuilds/anneal/blob/main/tensor/nn/bert.go">tensor/nn/bert.go</a>, <a href="https://github.com/georgebuilds/anneal/blob/main/examples/bert.go">examples/bert.go</a>.</p>
                         </div>
-                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to step through the same forward / backward / fused-kernel pipeline on a bidirectional encoder.</p>
+                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to compare the captured MLP pipeline.</p>
                     </div>
 
                     <div class="variant" data-model="vit">
@@ -1081,7 +1076,7 @@
                         </div>
                         <div class="compare"><span class="tag">conv compiler surface</span> ResNet-9 is the level-up from the transformer demos: GPT-2's Conv1D is a transposed Linear, not a real conv. ResNet-9 exercises actual 3x3 convolutions (im2col-as-single-matmul lowering, materialized as one buffer to stay within the 8-buffer cap), residual additions, and BatchNorm's stateful EMA running mean / running variance. Every sub-module is FD-checked against analytic gradients in the <code>tensor/nn</code> tests (Conv2d, BatchNorm2d, MaxPool2D, Linear).</div>
                         <div class="compare"><span class="tag">training status</span> Full-network training is currently gated on a WGSL codegen scaling issue: under residual blocks plus BatchNorm plus eight conv stages, the scheduler fuses the backward into one enormous kernel that exceeds the WGSL renderer's happy path. Forward works end to end; the per-sub-module FD-tested backward also works. The architecture and CIFAR-10 host pipeline are in place; once the codegen issue resolves, <code>anneal train resnet9</code> trains to roughly 90% test accuracy following the same fresh-arena-per-step recipe the other demos use.</div>
-                        <p class="intent" style="margin-top: 1rem">Curious how the conv lowers? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to inspect how im2col, the matmul, and the residual Add fuse together.</p>
+                        <p class="intent" style="margin-top: 1rem">Curious how the conv lowers? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to compare the captured MLP pipeline.</p>
                     </div>
 
                     <div class="variant" data-model="gpt2">
@@ -1154,7 +1149,7 @@
                             <div class="c-body"><p>A mixture of experts grows a model's parameter count without growing the compute spent on any one token. In a transformer block the single feedforward network becomes many parallel expert networks plus a small router that scores them; production models route each token to only its top few experts (sparse routing), so most experts stay idle per token and the cost barely moves while capacity climbs. This teaching version instead softly weights every expert by the router's scores, which is simpler to differentiate and still shows the core idea. A load-balance auxiliary loss nudges the router to use all experts, since otherwise it tends to collapse onto a favourite. The intuition is specialization: over training, different experts come to handle different kinds of tokens.</p></div>
                             <p class="c-deeper"><b>papers:</b> Shazeer et&nbsp;al., "Outrageously Large Neural Networks" (2017); Switch Transformer (Fedus et&nbsp;al., 2021). <b>source:</b> <a href="https://github.com/georgebuilds/anneal/blob/main/examples/moe.go">examples/moe.go</a>.</p>
                         </div>
-                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to step through the router, the parallel expert FFNs, and the gated-combine forward / backward / fused-kernel pipeline.</p>
+                        <p class="intent" style="margin-top: 1rem">Curious how it compiles? <a class="inline" href="../visualizer-demo/">Open the visualizer</a> to compare the captured MLP pipeline.</p>
                     </div>
 
                     <div class="variant" data-model="dit">

@@ -62,5 +62,8 @@ func doctorFailureMsg() string {
 		"  macOS    ensure Xcode command-line tools are installed (provides Metal)",
 		"  Linux    install Vulkan drivers (e.g. mesa-vulkan-drivers or your GPU vendor's package)",
 		"  Windows  install DirectX 12-capable drivers from your GPU vendor",
+		"",
+		"inspect a captured compiler trace in your browser (no GPU required):",
+		"  https://georgebuilds.github.io/anneal/visualizer-demo/",
 	)
 }

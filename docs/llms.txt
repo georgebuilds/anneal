@@ -60,8 +60,8 @@ Color is never the sole carrier of meaning: forward = solid line + teal, backwar
 
 The step-by-step tutorial (https://georgebuilds.github.io/anneal/tutorial/) is the place to learn how to train neural networks with anneal on a real GPU, in pure Go, with no Python and no CUDA. It walks through, in order:
 
-- Install (#install): install the Go toolchain and build the `anneal` CLI.
-- Verify your GPU (#sanity): run `anneal doctor` to confirm a working WebGPU adapter (Metal, Vulkan, or D3D12).
+- Install (#install): with Go 1.26.3+, run `go install github.com/georgebuilds/anneal/cmd/anneal@latest`. Library users run `go get github.com/georgebuilds/anneal` in their Go module.
+- Verify your GPU (#sanity): run `anneal doctor` to confirm a working WebGPU adapter (status: ready). With no adapter, open the captured MLP trace at https://georgebuilds.github.io/anneal/visualizer-demo/
 - Train a model (#train): run `anneal train <model>` to train end to end on your GPU. Choose from:
   - `mlp`: a tiny multilayer perceptron (the fastest first run).
   - `conv`: a small ConvNet.

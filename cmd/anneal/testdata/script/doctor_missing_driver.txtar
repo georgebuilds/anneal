@@ -1,0 +1,9 @@
+# Linux uses the Vulkan backend. An empty ICD set makes wgpu return its
+# synthetic adapter even when the host normally has a working Vulkan driver.
+[!linux] skip 'Linux Vulkan loader test'
+env VK_DRIVER_FILES=$WORK/missing-icd.json
+env VK_ICD_FILENAMES=$WORK/missing-icd.json
+! anneal doctor
+stdout 'no WebGPU adapter found'
+stdout 'https://georgebuilds\.github\.io/anneal/visualizer-demo/'
+! stdout 'status: ready'

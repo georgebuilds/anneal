@@ -67,23 +67,22 @@ same way: `anneal train <model>`. Useful flags: `--steps=N`, `--batch=N`,
 
 ## Requirements
 
-- The Go toolchain (latest stable).
+- Go 1.26.3 or newer.
 - A WebGPU-capable GPU: Metal (macOS), Vulkan (Linux), or D3D12 (Windows). On
   Linux a software renderer (lavapipe) also works for CPU-class throughput.
 - No Python, no CUDA, no C compiler. The WebGPU driver is linked at runtime.
 
 ## Step 1: Install
 
-Build the `anneal` CLI from source with the Go toolchain. Clone the repository
-(https://github.com/georgebuilds/anneal) and build the command under `cmd/anneal`,
-or `go install` it. The result is a single self-contained binary.
+Run `go install github.com/georgebuilds/anneal/cmd/anneal@latest` for the course executable.
+Put GOBIN (or GOPATH/bin by default) on your PATH. For a library dependency
+inside an existing Go module, run `go get github.com/georgebuilds/anneal`.
 
 ## Step 2: Verify your GPU
 
-Run `anneal doctor`. It reports the active WebGPU adapter and which device
-features are available (for example `shader-f16`). If no adapter is found, the
-command says so clearly; on Linux you can install a Vulkan driver (or the lavapipe
-software renderer) to proceed.
+Run `anneal doctor`. A successful probe prints the device, backend, shader-f16
+support and `status: ready`. If no adapter is found, inspect the captured MLP
+compilation in your browser at https://georgebuilds.github.io/anneal/visualizer-demo/
 
 ## Step 3: Train a model
 
