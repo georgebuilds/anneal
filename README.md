@@ -12,7 +12,7 @@
 [![codecov](https://codecov.io/github/georgebuilds/anneal/branch/main/graph/badge.svg?token=1S9OUTWWG8)](https://codecov.io/github/georgebuilds/anneal)
 [![license](https://img.shields.io/badge/license-AGPL3-blue)](LICENSE)
 
-[Visualizer](https://georgebuilds.github.io/anneal/visualizer-demo/) · [Architecture (SPEC)](SPEC.md) · [Accessibility](web/A11Y.md) · [Limitations](LIMITATIONS.md) · [Contributing](CONTRIBUTING.md)
+[Captured compiler trace](https://georgebuilds.github.io/anneal/visualizer-demo/) · [Course](https://georgebuilds.github.io/anneal/tutorial/) · [Architecture (SPEC)](SPEC.md) · [Accessibility](web/A11Y.md) · [Limitations](LIMITATIONS.md) · [Contributing](CONTRIBUTING.md)
 
 </div>
 
@@ -29,7 +29,7 @@ Most autodiff libraries record a tape and replay it. anneal doesn't.
 - **It's a compiler, not an autodiff library.** Everything (forward ops, gradients, movement ops) is a single immutable IR node (the `UOp`). Computation is suspended until you `Realize()`, at which point the whole program is one graph the compiler can rewrite, schedule, and fuse.
 - **Gradients are a rewrite pass.** `Backward()` doesn't build closures; it injects gradient `UOp`s into the *same* graph as the forward pass. The scheduler then fuses kernels across the forward/backward boundary, an optimization that's structurally impossible with a tape.
 - **Movement ops are range arithmetic, not copies.** reshape, permute, expand, pad, shrink, and flip never move data. They become index math (the *rangeify* model), and the only thing that ever materializes a buffer is the scheduler.
-- **It runs in the browser.** The same compiler builds to WASM and powers the [live visualizer](https://georgebuilds.github.io/anneal/visualizer-demo/), which runs the *real* compiler, not a mock.
+- **It runs in the browser.** The local studio compiles graphs with WASM. The [public visualizer](https://georgebuilds.github.io/anneal/visualizer-demo/) replays a captured MLP compilation without a GPU or installation.
 - **It imports ONNX, zero-CGO.** `onnx.Import(bytes, arena, device)` parses ONNX 1.17 models via pure-Go protobuf bindings and lowers them onto the same UOp arena as everything else. About 45 op handlers cover the Stage-1 CNN core and the Stage-2 transformer core; symbolic `dim_param` axes ride through as anneal `Variable`s. See [Importing ONNX](#importing-onnx).
 - **It has a local browser studio.** `anneal web` serves a single-binary studio at `127.0.0.1:3001` with eight deep-linkable views (visualize, kernels, explain, train, generate, history, doctor, plus the home pane). Zero telemetry, zero accounts, model bytes never leave your machine. See [`anneal web`](#anneal-web).
 
@@ -39,21 +39,18 @@ In the visualizer (and throughout the project) color encodes architecture:
 
 ## Quickstart
 
-anneal ships a single CLI, `anneal`, which is the fastest way to see it work.
+For the [course](https://georgebuilds.github.io/anneal/tutorial/), install the CLI with Go 1.26.3 or newer. Put Go’s install directory (`GOBIN`, or `$(go env GOPATH)/bin` by default) on your `PATH`.
 
 ```bash
-# install the CLI
 go install github.com/georgebuilds/anneal/cmd/anneal@latest
-
-# or, from a clone:
-git clone https://github.com/georgebuilds/anneal && cd anneal
-go build ./cmd/anneal
+anneal doctor
 ```
 
-Then:
+A successful probe prints the device, backend, shader-f16 support, and `status: ready`. If the probe reports `no WebGPU adapter found`, [inspect the captured MLP trace](https://georgebuilds.github.io/anneal/visualizer-demo/) in your browser. Scrub from the forward graph through the gradient pass to the scheduled kernels.
+
+To build from a clone, run `go build ./cmd/anneal` and use `./anneal doctor`.
 
 ```bash
-anneal doctor               # check your environment can reach a WebGPU device
 anneal train mlp            # train the MLP with a live TUI dashboard (also: conv, dynmlp --batch=N)
 anneal train nanogpt        # char-level transformer trained end to end on Shakespeare
 anneal train llama          # char-level Llama-style decoder (RMSNorm, GQA + RoPE, SwiGLU) on Shakespeare
@@ -72,7 +69,6 @@ anneal explain add          # explain the rewrite/gradient rules for an op
 anneal web                  # serve the local studio (deep-linkable views, no telemetry)
 ```
 
-`anneal doctor` is the right first command: anneal links the platform WebGPU driver at runtime (zero-CGO), so `doctor` tells you whether a usable device is present before anything else.
 
 ## `anneal web`
 
@@ -118,6 +114,12 @@ For the studio dropzone, pass `onnx.WithStructureOnly()`: the importer creates c
 Documented v1.1 deferrals are enumerated in [LIMITATIONS.md](LIMITATIONS.md) (notably Conv group>1, Resize, control flow, quantization, FLOAT8 and STRING dtypes, Slice |step|>1).
 
 ## Using anneal as a library
+
+From your Go module, add Anneal as a dependency.
+
+```bash
+go get github.com/georgebuilds/anneal
+```
 
 The tensor API will feel familiar if you've used tinygrad or numpy. The key difference is the lazy/realize boundary:
 

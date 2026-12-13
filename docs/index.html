@@ -583,9 +583,8 @@
             .i-cmd {
                 color: var(--text);
                 font-size: 0.82rem;
-                white-space: nowrap;
-                overflow: hidden;
-                text-overflow: ellipsis;
+                overflow-wrap: anywhere;
+                text-align: left;
             }
 
             .copy-btn {
@@ -1327,10 +1326,11 @@
                     Autodiff is a compiler pass over the same graph as the forward computation, so it fuses forward and backward work into the same GPU kernels.
                 </p>
 
+                <p data-i18n="install.cli">Install the course CLI (Go 1.26.3+)</p>
                 <div class="install-row" id="js-install" title="click to copy">
                     <span class="i-prompt" aria-hidden="true">$</span>
                     <code class="i-cmd"
-                        >go get github.com/georgebuilds/anneal</code
+                        >go install github.com/georgebuilds/anneal/cmd/anneal@latest</code
                     >
                     <button
                         class="copy-btn"
@@ -1348,12 +1348,14 @@
                     id="js-copy-live"
                 ></span>
 
+                <p><span data-i18n="install.probe">Check your device:</span> <code>anneal doctor</code> · <span data-i18n="install.success">Success:</span> <code>status: ready</code></p>
+
                 <div class="hero-cta" id="js-cta">
                     <a class="cta-btn" href="tutorial/" data-i18n="hero.cta"
                         >Start the course</a
                     >
-                    <a class="cta-link" href="#learn" data-i18n="hero.cta2"
-                        >see what you'll build</a
+                    <a class="cta-link" href="visualizer-demo/" data-i18n="hero.cta2"
+                        >Inspect a captured trace (no GPU needed)</a
                     >
                 </div>
             </div>
@@ -1599,6 +1601,7 @@
                     </div>
                 </div>
 
+                <p class="arch-cta"><span data-i18n="install.library">Add the library to a Go module</span><br><code>go get github.com/georgebuilds/anneal</code></p>
                 <p class="arch-cta" data-i18n-html="arch.cta">
                     Want to walk through this in practice? <a class="il" href="tutorial/#model=nanogpt">Install anneal and train nanoGPT on Shakespeare</a>.
                 </p>
@@ -1902,6 +1905,10 @@
                             "It compiles neural networks into GPU code, with reverse- and forward-mode autodiff built in.",
                         "hero.secondary":
                             "Autodiff is a compiler pass over the same graph as the forward computation, so it fuses forward and backward work into the same GPU kernels.",
+                        "install.probe": "Check your device:",
+                        "install.success": "Success:",
+                        "install.cli": "Install the course CLI (Go 1.26.3+)",
+                        "install.library": "Add the library to a Go module",
                         "install.copy": "copy",
                         "install.copied": "copied",
                         "arch.label": "how it works",
@@ -1986,7 +1993,7 @@
                             "Strict typing. <code>gofmt</code> clean. The WASM build of the compiler frontend is the same binary as the CLI, so the visualizer and the trainer are always in sync, by construction.",
                         "nav.learn": "learn",
                         "hero.cta": "Start the course",
-                        "hero.cta2": "see what you'll build",
+                        "hero.cta2": "Inspect a captured trace (no GPU needed)",
                         "learn.label": "learn",
                         "learn.heading":
                             "Learn how ML actually compiles, by running one.",
@@ -2012,6 +2019,10 @@
                             "Compila redes neuronales a código GPU, con autodiff de modo inverso y directo incorporado.",
                         "hero.secondary":
                             "El autodiff es una pasada de compilador sobre el mismo grafo que la computación directa, por lo que fusiona el trabajo directo e inverso en los mismos kernels GPU.",
+                        "install.probe": "Comprueba tu dispositivo:",
+                        "install.success": "Resultado esperado:",
+                        "install.cli": "Instala la CLI del curso (Go 1.26.3+)",
+                        "install.library": "Añade la biblioteca a un módulo de Go",
                         "install.copy": "copiar",
                         "install.copied": "copiado",
                         "arch.label": "cómo funciona",
@@ -2100,7 +2111,7 @@
                             "Lee y escribe safetensors y .npy/.npz de forma bidireccional, en Go puro. Carga un checkpoint, entrénalo o ejecútalo, y expórtalo de vuelta. Toda la pila es zero-CGO: sin toolchain de C en el build, y se ejecuta hoy en Metal a través de WebGPU.",
                         "nav.learn": "aprende",
                         "hero.cta": "Empieza el curso",
-                        "hero.cta2": "mira qué construirás",
+                        "hero.cta2": "Explorar una traza capturada (sin GPU)",
                         "learn.label": "aprende",
                         "learn.heading":
                             "Aprende cómo compila el ML de verdad, ejecutando uno.",
@@ -2363,7 +2374,7 @@
                 var installRow = document.getElementById("js-install");
                 var copyBtn = document.getElementById("js-copy");
                 var copyLive = document.getElementById("js-copy-live");
-                var CMD = "go get github.com/georgebuilds/anneal";
+                var CMD = installRow.querySelector(".i-cmd").textContent.trim();
 
                 function doCopy() {
                     if (!navigator.clipboard) return;

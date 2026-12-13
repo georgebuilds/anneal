@@ -153,6 +153,7 @@ func TestDoctorErrorShape(t *testing.T) {
 	msg := doctorFailureMsg()
 
 	required := []string{
+		"https://georgebuilds.github.io/anneal/visualizer-demo/",
 		"no WebGPU adapter found",
 		"Metal",
 		"Vulkan",
