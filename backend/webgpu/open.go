@@ -134,6 +134,13 @@ func Open() (*Device, error) {
 			inst.Release()
 			return fmt.Errorf("webgpu: no GPU adapter found: %w - run `anneal doctor` for hardware diagnostics", err)
 		}
+		// wgpu supplies a synthetic adapter when no native backend enumerates
+		// a device. Its public adapter info identifies this test-only fallback.
+		if info := adapter.Info(); info.Name == "Mock Adapter" && info.Vendor == "MockVendor" {
+			adapter.Release()
+			inst.Release()
+			return errors.New("webgpu: no usable GPU adapter found")
+		}
 		var devDesc *wgpu.DeviceDescriptor
 		if adapter.Features().Contains(gputypes.FeatureShaderF16) {
 			var feats gputypes.Features
