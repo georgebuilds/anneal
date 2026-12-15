@@ -92,7 +92,7 @@ func ActionSpaceBufs(sink uop.UOp, bufs []schedule.Buffer) []Opt {
 					continue
 				}
 				opt := Opt{Kind: kind, Axis: axis, Arg: arg}
-				res := ApplyOpt(sink, opt)
+				res := ApplyOptBufs(sink, opt, bufs)
 				if res.Index() != sink.Index() {
 					actions = append(actions, opt)
 				}
