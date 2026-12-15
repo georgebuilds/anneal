@@ -28,35 +28,31 @@ import (
 // preprocFn returning false; Realize panics with a clear message rather than
 // silently zeroing the scatter output.
 //
-// Lifetime: entries are keyed by (arena pointer, scatterAdd node index).
-// Arenas are discarded at training-step boundaries (per JIT Design B); the
-// registry naturally garbage-collects when an arena is dropped because the
-// closure references the arena and the per-arena map gets removed at Reset
-// time via ResetScatterPreprocessors (called from Arena.Reset's tensor-side
-// shim, not added in Slice D because Reset is not part of the JIT cycle;
-// stale entries from dead arenas are harmless because keys include the arena
-// pointer).
+// Lifetime: entries are stored in arena-owned state (a.TensorExt), keyed by
+// scatterAdd node index. Arenas are discarded at training-step boundaries, so
+// the preprocessor map and its closures are garbage-collected together with the
+// arena and cleared automatically on Arena.Reset.
 
 // scatterPreprocFn runs the host sort for one OpScatterAdd node.
 // Returns false if the source idx leaf has no data attached (caller should
 // surface a helpful panic).
 type scatterPreprocFn func() bool
 
-var (
-	scatterPreprocMu sync.Mutex
-	scatterPreproc   = map[*uop.Arena]map[uint32]scatterPreprocFn{}
-)
+var scatterPreprocMu sync.Mutex
 
 // registerScatterPreproc stores fn against (arena, scatterAddNodeIdx).
 // Subsequent calls with the same key overwrite (last writer wins); this
 // matches the gradient pass building a new closure every Backward call.
 func registerScatterPreproc(a *uop.Arena, scatterIdx uint32, fn scatterPreprocFn) {
+	if a == nil {
+		return
+	}
 	scatterPreprocMu.Lock()
 	defer scatterPreprocMu.Unlock()
-	m, ok := scatterPreproc[a]
-	if !ok {
+	m, _ := a.TensorExt.(map[uint32]scatterPreprocFn)
+	if m == nil {
 		m = map[uint32]scatterPreprocFn{}
-		scatterPreproc[a] = m
+		a.TensorExt = m
 	}
 	m[scatterIdx] = fn
 }
@@ -73,9 +69,12 @@ func registerScatterPreproc(a *uop.Arena, scatterIdx uint32, fn scatterPreprocFn
 // Panics if any closure reports a missing idx-data input; callers cannot
 // recover from that without programmer intervention.
 func RunScatterPreprocessors(a *uop.Arena) {
+	if a == nil {
+		return
+	}
 	scatterPreprocMu.Lock()
-	m, ok := scatterPreproc[a]
-	if !ok || len(m) == 0 {
+	m, _ := a.TensorExt.(map[uint32]scatterPreprocFn)
+	if len(m) == 0 {
 		scatterPreprocMu.Unlock()
 		return
 	}

@@ -33,7 +33,8 @@ type Arena struct {
 	leaves     map[uint32][]float32 // leaf data indexed by local UOp index; released with the arena
 	provenance []Phase              // parallel to nodes; set once at first construction
 	phase      Phase                // current build phase; new allocations inherit this
-	Ext        any                  // arena-scoped extension slot; GC'd with the arena
+	Ext        any                  // arena-scoped schedule extension slot; GC'd with the arena
+	TensorExt  any                  // arena-scoped tensor extension slot; GC'd with the arena and cleared on Reset
 
 	// realizeID is a process-unique, monotonic id (never reused, even after this
 	// arena is GC'd) used to scope the executor's stateful realize buffer cache.
@@ -88,6 +89,7 @@ func (a *Arena) Reset() {
 	a.leaves = make(map[uint32][]float32)
 	a.provenance = a.provenance[:0]
 	a.phase = PhaseForward
+	a.TensorExt = nil
 }
 
 // SetLeaf stores float32 data for the leaf node at idx.
