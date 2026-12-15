@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	onnxpb "github.com/georgebuilds/anneal/onnx/onnxpb"
+	"github.com/georgebuilds/anneal/shape"
 	"github.com/georgebuilds/anneal/tensor"
 	"github.com/georgebuilds/anneal/uop"
 )
@@ -105,44 +106,108 @@ func handleRelu(ctx *HandlerCtx) ([]Value, error) {
 	return []Value{Device(x.Maximum(zero))}, nil
 }
 
-// handleClip composes max(min(x, max_), min_). Opset ≥ 11 reads min/max as
-// inputs; opset ≤ 10 reads them as attributes. Defaults: -inf, +inf.
+// handleClip composes min(max(x, min_), max_). Opset >= 11 reads optional
+// scalar min/max from inputs[1]/inputs[2]; opset <= 10 reads them as
+// attributes. Unspecified bounds leave that side unclamped.
 func handleClip(ctx *HandlerCtx) ([]Value, error) {
 	x, err := oneTensorInput(ctx, "Clip")
 	if err != nil {
 		return nil, err
 	}
-	// Reasonable finite defaults for the unbounded-side cases. Pure
-	// arithmetic identities (max with -inf, min with +inf) would also work
-	// but we keep this simple.
-	minVal := -1.0e38
-	maxVal := 1.0e38
+	var minT, maxT *tensor.Tensor
 	if ctx.Opset >= 11 {
 		// inputs[1] = min, inputs[2] = max (both optional / absent if "")
-		if len(ctx.Inputs) >= 2 && ctx.Inputs[1].IsDevice() {
-			tMin := ctx.Inputs[1].Tensor()
-			if d := tMin.Data(); len(d) >= 1 {
-				minVal = decodeLeafScalarToFloat64(tMin.DType(), d[0])
+		if len(ctx.Inputs) >= 2 {
+			minT, err = clipBoundTensor(ctx, x, ctx.Inputs[1], "min")
+			if err != nil {
+				return nil, err
 			}
 		}
-		if len(ctx.Inputs) >= 3 && ctx.Inputs[2].IsDevice() {
-			tMax := ctx.Inputs[2].Tensor()
-			if d := tMax.Data(); len(d) >= 1 {
-				maxVal = decodeLeafScalarToFloat64(tMax.DType(), d[0])
+		if len(ctx.Inputs) >= 3 {
+			maxT, err = clipBoundTensor(ctx, x, ctx.Inputs[2], "max")
+			if err != nil {
+				return nil, err
 			}
 		}
 	} else {
-		minVal = ctx.Node.Attrs["min"].Float(minVal)
-		maxVal = ctx.Node.Attrs["max"].Float(maxVal)
+		if attr, ok := ctx.Node.Attrs["min"]; ok {
+			minT = tensor.FullSints(ctx.Arena, x.ShapeSints(), attr.Float(-1.0e38), x.DType(), x.Device())
+		}
+		if attr, ok := ctx.Node.Attrs["max"]; ok {
+			maxT = tensor.FullSints(ctx.Arena, x.ShapeSints(), attr.Float(1.0e38), x.DType(), x.Device())
+		}
 	}
-	minT := tensor.FullSints(ctx.Arena, x.ShapeSints(), minVal, x.DType(), x.Device())
-	maxT := tensor.FullSints(ctx.Arena, x.ShapeSints(), maxVal, x.DType(), x.Device())
-	// min(max(x, minVal), maxVal) - use Maximum and a negated-Maximum-of-neg
-	// for Minimum (anneal Tensor has no direct .Minimum).
-	clipped := x.Maximum(minT)
-	// min(a, b) = -max(-a, -b)
-	clipped = clipped.Neg().Maximum(maxT.Neg()).Neg()
+	clipped := x
+	if minT != nil {
+		clipped = clipped.Maximum(minT)
+	}
+	if maxT != nil {
+		clipped = clipped.Minimum(maxT)
+	}
 	return []Value{Device(clipped)}, nil
+}
+
+// isScalarSints reports whether sh represents a single scalar element (rank-0
+// or every dimension concrete 1).
+func isScalarSints(sh []shape.Sint) bool {
+	for _, d := range sh {
+		v, ok := d.ConstValue()
+		if !ok || v != 1 {
+			return false
+		}
+	}
+	return true
+}
+
+// clipBoundTensor converts an optional ONNX Clip min/max input (Host scalar or
+// leaf/computed Device scalar) into a tensor matching x's shape and dtype.
+// Returns (nil, nil) when the optional input is absent (KindUnset).
+func clipBoundTensor(ctx *HandlerCtx, x *tensor.Tensor, v Value, name string) (*tensor.Tensor, error) {
+	switch v.Kind {
+	case KindUnset:
+		return nil, nil
+	case KindHostFloat64:
+		return tensor.FullSints(ctx.Arena, x.ShapeSints(), v.Float64(), x.DType(), x.Device()), nil
+	case KindHostInt64:
+		return tensor.FullSints(ctx.Arena, x.ShapeSints(), float64(v.Int64()), x.DType(), x.Device()), nil
+	case KindHostFloats:
+		if len(v.Floats()) != 1 {
+			return nil, fmt.Errorf("clip: host %s bound must be scalar, got len %d", name, len(v.Floats()))
+		}
+		return tensor.FullSints(ctx.Arena, x.ShapeSints(), v.Floats()[0], x.DType(), x.Device()), nil
+	case KindHostInts:
+		if len(v.Ints()) != 1 {
+			return nil, fmt.Errorf("clip: host %s bound must be scalar, got len %d", name, len(v.Ints()))
+		}
+		return tensor.FullSints(ctx.Arena, x.ShapeSints(), float64(v.Ints()[0]), x.DType(), x.Device()), nil
+	case KindHostSints:
+		if len(v.Sints()) != 1 {
+			return nil, fmt.Errorf("clip: host %s bound must be scalar, got len %d", name, len(v.Sints()))
+		}
+		cv, ok := v.Sints()[0].ConstValue()
+		if !ok {
+			return nil, fmt.Errorf("clip: symbolic host %s bound is unsupported", name)
+		}
+		return tensor.FullSints(ctx.Arena, x.ShapeSints(), float64(cv), x.DType(), x.Device()), nil
+	case KindDevice:
+		tBound := v.Tensor()
+		if !isScalarSints(tBound.ShapeSints()) {
+			return nil, fmt.Errorf("clip: device %s bound must be scalar, got shape %v", name, tBound.ShapeSints())
+		}
+		if d := tBound.Data(); len(d) >= 1 {
+			val := decodeLeafScalarToFloat64(tBound.DType(), d[0])
+			return tensor.FullSints(ctx.Arena, x.ShapeSints(), val, x.DType(), x.Device()), nil
+		}
+		if tBound.DType() != x.DType() {
+			tBound = tBound.Cast(x.DType())
+		}
+		if len(tBound.ShapeSints()) > len(x.ShapeSints()) {
+			tBound = tBound.ReshapeSints(nil)
+		}
+		return tensor.BroadcastToSints(tBound, x.ShapeSints()), nil
+	default:
+		return nil, fmt.Errorf("clip: unsupported %s bound kind %d", name, v.Kind)
+	}
 }
 
 // handleCast emits a Cast graph node to the dtype named by `to`.
