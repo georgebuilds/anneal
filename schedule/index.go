@@ -644,8 +644,9 @@ func isZeroConst(u uop.UOp) bool {
 //
 //	OpAdd  → 0        (additive identity; float 0.0, int 0)
 //	OpMul  → 1        (multiplicative identity; float 1.0, int 1)
-//	OpMax  → −∞ / min (float −Inf; signed int min-value; unsigned 0)
-//	other  → 0        (safe fallback; only OpAdd/OpMax arise in practice)
+//	OpMax  → −∞ / min (float −Inf; signed int min-value; unsigned 0; bool false)
+//	OpMin  → +∞ / max (float +Inf; signed/unsigned int max-value; bool true)
+//	other  → 0        (safe fallback; zero-sentinel means no reduce context)
 func identityConst(a *uop.Arena, reduceOp uop.Op, dtype *uop.DType) uop.UOp {
 	var arg any
 	switch reduceOp {
@@ -677,6 +678,36 @@ func identityConst(a *uop.Arena, reduceOp uop.Op, dtype *uop.DType) uop.UOp {
 				arg = int64(math.MinInt32)
 			default: // 64-bit or unknown
 				arg = int64(math.MinInt64)
+			}
+		}
+	case uop.OpMin:
+		switch {
+		case dtype.IsFloat():
+			arg = math.Inf(1)
+		case dtype.IsBool():
+			arg = true // false < true; true is the Min identity
+		case dtype.IsUnsigned():
+			switch dtype.Scalar().BitSize() {
+			case 8:
+				arg = int64(math.MaxUint8)
+			case 16:
+				arg = int64(math.MaxUint16)
+			case 32:
+				arg = int64(math.MaxUint32)
+			default: // OpConst stores int64; cap 64-bit unsigned at MaxInt64
+				arg = int64(math.MaxInt64)
+			}
+		default:
+			// Signed integer: use the dtype-width maximum value.
+			switch dtype.Scalar().BitSize() {
+			case 8:
+				arg = int64(math.MaxInt8)
+			case 16:
+				arg = int64(math.MaxInt16)
+			case 32:
+				arg = int64(math.MaxInt32)
+			default: // 64-bit or unknown
+				arg = int64(math.MaxInt64)
 			}
 		}
 	default:

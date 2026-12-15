@@ -402,6 +402,16 @@ func TestIdentityConst(t *testing.T) {
 		{"max int16", uop.OpMax, uop.Dtypes.Int16, int64(math.MinInt16)},
 		{"max int64", uop.OpMax, uop.Dtypes.Int64, int64(math.MinInt64)},
 		{"max uint32", uop.OpMax, uop.Dtypes.UInt32, int64(0)},
+		{"min float", uop.OpMin, uop.Dtypes.Float32, math.Inf(1)},
+		{"min bool", uop.OpMin, uop.Dtypes.Bool, true},
+		{"min int8", uop.OpMin, uop.Dtypes.Int8, int64(math.MaxInt8)},
+		{"min int16", uop.OpMin, uop.Dtypes.Int16, int64(math.MaxInt16)},
+		{"min int32", uop.OpMin, uop.Dtypes.Int32, int64(math.MaxInt32)},
+		{"min int64", uop.OpMin, uop.Dtypes.Int64, int64(math.MaxInt64)},
+		{"min uint8", uop.OpMin, uop.Dtypes.UInt8, int64(math.MaxUint8)},
+		{"min uint16", uop.OpMin, uop.Dtypes.UInt16, int64(math.MaxUint16)},
+		{"min uint32", uop.OpMin, uop.Dtypes.UInt32, int64(math.MaxUint32)},
+		{"min uint64", uop.OpMin, uop.Dtypes.UInt64, int64(math.MaxInt64)},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
