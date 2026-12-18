@@ -107,7 +107,8 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	ctx := r.Context()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 
 	// Optional bundle sink (web tier default = ON). Opening errors are
 	// non-fatal: the SSE stream still flows even if the bundle directory
@@ -135,9 +136,11 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 	startWall := time.Now()
 
 	// Train in a separate goroutine. SnapshotFn drops snapshots when the
-	// client has disconnected (ctx done) so the trainer doesn't block on a
-	// full channel after we stop reading.
+	// stream context is cancelled so the trainer never blocks on a full
+	// channel after we stop reading.
+	doneCh := make(chan struct{})
 	go func() {
+		defer close(doneCh)
 		defer close(snapCh)
 		_ = trainRunnerFn(ctx, model, steps, func(s tui.Snapshot) {
 			select {
@@ -150,6 +153,7 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 	// Stream loop: dequeue snapshots, persist every loss sample to the
 	// bundle, and throttle non-lifecycle wire frames to ~60 Hz.
 	var lastWrite time.Time
+	marshalErr := false
 	for snap := range snapCh {
 		// Bundle tee: persist every logged loss row before wire throttling
 		// so fast runs never drop rows from loss.csv.
@@ -171,10 +175,13 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 		body, err := json.Marshal(snap)
 		if err != nil {
 			// Marshalling Snapshot should never fail for normal float32
-			// data; if it does we abort the stream cleanly.
+			// data; if it does we abort the stream cleanly and cancel the
+			// background runner before returning.
 			_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n",
 				jsonString("snapshot marshal: "+err.Error()))
 			flusher.Flush()
+			marshalErr = true
+			cancel()
 			break
 		}
 		// SSE frame: data: <json>\n\n  (one data line, blank-line terminated)
@@ -185,14 +192,18 @@ func handleSSETrain(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if ctx.Err() != nil {
+			cancel()
 			break
 		}
 	}
 
-	// Always emit the done event so the client knows to close the
-	// EventSource cleanly; the client's `event: done` handler resolves
-	// pending promises and enables the open-in-viz / save-run buttons.
-	if ctx.Err() == nil {
+	// Wait for the background runner to stop and release execution locks before
+	// finalizing the bundle or returning.
+	<-doneCh
+
+	// Emit the done event only when the stream completed without a marshal
+	// error or cancellation so the client knows to close the EventSource.
+	if !marshalErr && ctx.Err() == nil {
 		_, _ = fmt.Fprintf(w, "event: done\ndata: {}\n\n")
 		flusher.Flush()
 	}

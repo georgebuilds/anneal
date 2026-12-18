@@ -145,20 +145,20 @@ func softmaxOverLastAxis(ctx *HandlerCtx, x *tensor.Tensor) *tensor.Tensor {
 func softmaxOverAxis(ctx *HandlerCtx, x *tensor.Tensor, axis int) *tensor.Tensor {
 	_ = ctx
 	axes := []int{axis}
-	xSh := x.Shape()
-	keepShape := make([]int64, len(xSh))
+	xSh := x.ShapeSints()
+	keepShape := make([]shape.Sint, len(xSh))
 	copy(keepShape, xSh)
-	keepShape[axis] = 1
+	keepShape[axis] = shape.Const(1)
 	maxT := reduceWithF32Accumulator(x, axes, false,
 		func(t *tensor.Tensor, axes []int, keepdim bool) *tensor.Tensor {
 			return t.Max(axes, keepdim)
-		}).Reshape(keepShape)
+		}).ReshapeSints(keepShape)
 	shifted := x.Sub(maxT)
 	expv := shifted.Exp()
 	sumT := reduceWithF32Accumulator(expv, axes, false,
 		func(t *tensor.Tensor, axes []int, keepdim bool) *tensor.Tensor {
 			return t.Sum(axes, keepdim)
-		}).Reshape(keepShape)
+		}).ReshapeSints(keepShape)
 	return expv.Div(sumT)
 }
 

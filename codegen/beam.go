@@ -92,7 +92,7 @@ func ActionSpaceBufs(sink uop.UOp, bufs []schedule.Buffer) []Opt {
 					continue
 				}
 				opt := Opt{Kind: kind, Axis: axis, Arg: arg}
-				res := ApplyOpt(sink, opt)
+				res := ApplyOptBufs(sink, opt, bufs)
 				if res.Index() != sink.Index() {
 					actions = append(actions, opt)
 				}
@@ -544,7 +544,7 @@ func BeamApplyToItems(items []schedule.ExecItem, exec backend.Executor, bench ba
 	copy(result, items)
 
 	for i, item := range result {
-		if item.CachedWGSL || !item.Ast.Valid() {
+		if !item.Ast.Valid() {
 			continue
 		}
 		sk := KernelSK(item)

@@ -41,8 +41,13 @@ func SetStatefulRealize(on bool) bool {
 // Realized data is stored in each tensor's Data() field. A realization may
 // request both a computed tensor and a tensor that consumes its result.
 func Realize(tensors ...*Tensor) error {
+	_, _, err := realizeStatic(tensors)
+	return err
+}
+
+func realizeStatic(tensors []*Tensor) ([]schedule.ExecItem, []uint32, error) {
 	if len(tensors) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 
 	a := tensors[0].arena()
@@ -58,7 +63,7 @@ func Realize(tensors ...*Tensor) error {
 	sink := a.New(uop.OpSink, uop.Dtypes.Void, srcs, nil, nil)
 
 	if DefaultExecutor == nil {
-		return fmt.Errorf("tensor: no backend registered - set tensor.DefaultExecutor before calling Realize")
+		return nil, nil, fmt.Errorf("tensor: no backend registered - set tensor.DefaultExecutor before calling Realize")
 	}
 
 	// Run all 10 scheduler passes. outBufBySrc[i] is the output BUFFER arena
@@ -66,7 +71,7 @@ func Realize(tensors ...*Tensor) error {
 	// attribution that survives the scheduler's structural-key reordering.
 	items, outBufBySrc := schedule.CreateScheduleWithOutputs(sink, device)
 	if len(items) == 0 {
-		return nil
+		return items, outBufBySrc, nil
 	}
 
 	// Apply beam-cached optimizations. Default mode: O(1) map lookup per kernel,
@@ -90,13 +95,13 @@ func Realize(tensors ...*Tensor) error {
 
 	outputs, err := runRealize(a, items, inputs)
 	if err != nil {
-		return fmt.Errorf("tensor: realize: %w", err)
+		return nil, nil, fmt.Errorf("tensor: realize: %w", err)
 	}
 
 	// Map GPU outputs back to the requested tensors by node identity: tensor[i]
 	// gets the buffer the scheduler attributed to ITS sink src (outBufBySrc[i]).
 	assignOutputs(tensors, outBufBySrc, outputs)
-	return nil
+	return items, outBufBySrc, nil
 }
 
 // Legacy executors set their scope separately from Run. Serialize this pair
@@ -124,12 +129,17 @@ func runRealize(a *uop.Arena, items []schedule.ExecItem, inputs map[uint32][]flo
 // dim bound to a concrete value. binding maps DefineVar name → int64 value.
 // The registered DefaultExecutor must implement backend.SymbolicExecutor.
 func RealizeWithBinding(binding map[string]int64, tensors ...*Tensor) error {
+	_, _, err := realizeSym(binding, tensors)
+	return err
+}
+
+func realizeSym(binding map[string]int64, tensors []*Tensor) ([]schedule.ExecItem, []uint32, error) {
 	if len(tensors) == 0 {
-		return nil
+		return nil, nil, nil
 	}
 	exec, ok := DefaultExecutor.(backend.SymbolicExecutor)
 	if !ok {
-		return fmt.Errorf("tensor: registered executor does not implement SymbolicExecutor")
+		return nil, nil, fmt.Errorf("tensor: registered executor does not implement SymbolicExecutor")
 	}
 	a := tensors[0].arena()
 	device := tensors[0].device
@@ -140,7 +150,7 @@ func RealizeWithBinding(binding map[string]int64, tensors ...*Tensor) error {
 	sink := a.New(uop.OpSink, uop.Dtypes.Void, srcs, nil, nil)
 	items, outBufBySrc := schedule.CreateScheduleWithOutputs(sink, device)
 	if len(items) == 0 {
-		return nil
+		return items, outBufBySrc, nil
 	}
 	var bench backend.Benchmarker
 	if b, ok := DefaultExecutor.(backend.Benchmarker); ok {
@@ -151,10 +161,10 @@ func RealizeWithBinding(binding map[string]int64, tensors ...*Tensor) error {
 	inputs := leafInputs(tensors)
 	outputs, err := exec.RunSymbolic(items, inputs, binding)
 	if err != nil {
-		return fmt.Errorf("tensor: realize with binding: %w", err)
+		return nil, nil, fmt.Errorf("tensor: realize with binding: %w", err)
 	}
 	assignOutputs(tensors, outBufBySrc, outputs)
-	return nil
+	return items, outBufBySrc, nil
 }
 
 // leafInputs DFS-walks the UOp graph rooted at each tensor's node and collects

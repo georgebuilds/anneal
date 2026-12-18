@@ -108,9 +108,9 @@ func ApplyOptBufs(sink uop.UOp, opt Opt, bufs []schedule.Buffer) uop.UOp {
 	case OptIdentity:
 		return sink
 	case OptLocal:
-		return applyLocal(sink, opt.Axis, opt.Arg)
+		return applyLocalBufs(sink, opt.Axis, opt.Arg, bufs)
 	case OptTile:
-		return applyTile(sink, opt.Axis, opt.Arg)
+		return applyTileBufs(sink, opt.Axis, opt.Arg, bufs)
 	case OptUpcast:
 		return applyUpcast(sink, opt.Axis, opt.Arg)
 	case OptVectorize:
@@ -122,24 +122,176 @@ func ApplyOptBufs(sink uop.UOp, opt Opt, bufs []schedule.Buffer) uop.UOp {
 	}
 }
 
+type matmulAxis struct {
+	ranges []uop.UOp
+	size   int64
+}
+
+// collectMatmulOutputAxes groups END's parallel output ranges into logical
+// dimensions (matching lowerSink's range grouping). Returns ok=false if any
+// range is symbolic, degenerate (OpConst), or has an unexpected axis type.
+func collectMatmulOutputAxes(end uop.UOp) ([]matmulAxis, bool) {
+	var axes []matmulAxis
+	for i := 1; i < end.NSrc(); i++ {
+		r := end.Src(i)
+		if r.Op() != uop.OpRange {
+			// OpConst (size-1 degenerate axis) cannot be local-split for
+			// emitTiledReduce's (mWgID, nWgID) dispatch layout.
+			return nil, false
+		}
+		ra, ok := r.Arg().(uop.RangeArg)
+		if !ok {
+			return nil, false
+		}
+		if ra.Type == uop.AxisReduce {
+			if uop.RangeIsSymbolic(r) {
+				return nil, false
+			}
+			continue
+		}
+		if uop.RangeIsSymbolic(r) {
+			return nil, false
+		}
+		sz := uop.RangeSize(r)
+		if sz <= 0 {
+			return nil, false
+		}
+		switch ra.Type {
+		case uop.AxisLoop, uop.AxisWorkgroup:
+			axes = append(axes, matmulAxis{ranges: []uop.UOp{r}, size: sz})
+		case uop.AxisLocal:
+			if len(axes) > 0 {
+				prev := &axes[len(axes)-1]
+				hasWg, hasLoc := false, false
+				for _, pr := range prev.ranges {
+					switch pr.Arg().(uop.RangeArg).Type {
+					case uop.AxisWorkgroup:
+						hasWg = true
+					case uop.AxisLocal:
+						hasLoc = true
+					}
+				}
+				if hasWg && !hasLoc {
+					prev.ranges = append(prev.ranges, r)
+					prev.size *= sz
+					continue
+				}
+			}
+			axes = append(axes, matmulAxis{ranges: []uop.UOp{r}, size: sz})
+		case uop.AxisUpcast, uop.AxisVectorize:
+			if len(axes) == 0 {
+				return nil, false
+			}
+			prev := &axes[len(axes)-1]
+			prev.ranges = append(prev.ranges, r)
+			prev.size *= sz
+		default:
+			return nil, false
+		}
+	}
+	return axes, true
+}
+
+// bindAxisCoord assigns mixed-radix values for a logical axis's ranges so
+// that the split expression reconstructs coord.
+func bindAxisCoord(env map[uint32]int64, ranges []uop.UOp, coord int64) {
+	rem := coord
+	for i := len(ranges) - 1; i >= 0; i-- {
+		sz := uop.RangeSize(ranges[i])
+		env[ranges[i].Index()] = rem % sz
+		rem /= sz
+	}
+}
+
+// evalIndexExpr evaluates a pure affine/modular index UOp under env. Any
+// unsupported op, unknown range, or division by zero reports ok=false.
+func evalIndexExpr(u uop.UOp, env map[uint32]int64) (int64, bool) {
+	if !u.Valid() {
+		return 0, false
+	}
+	switch u.Op() {
+	case uop.OpConst:
+		v, ok := u.Arg().(int64)
+		return v, ok
+	case uop.OpRange:
+		v, ok := env[u.Index()]
+		return v, ok
+	case uop.OpAdd:
+		if u.NSrc() != 2 {
+			return 0, false
+		}
+		a, okA := evalIndexExpr(u.Src(0), env)
+		b, okB := evalIndexExpr(u.Src(1), env)
+		if !okA || !okB {
+			return 0, false
+		}
+		return a + b, true
+	case uop.OpSub:
+		if u.NSrc() != 2 {
+			return 0, false
+		}
+		a, okA := evalIndexExpr(u.Src(0), env)
+		b, okB := evalIndexExpr(u.Src(1), env)
+		if !okA || !okB {
+			return 0, false
+		}
+		return a - b, true
+	case uop.OpMul:
+		if u.NSrc() != 2 {
+			return 0, false
+		}
+		a, okA := evalIndexExpr(u.Src(0), env)
+		b, okB := evalIndexExpr(u.Src(1), env)
+		if !okA || !okB {
+			return 0, false
+		}
+		return a * b, true
+	case uop.OpIDiv:
+		if u.NSrc() != 2 {
+			return 0, false
+		}
+		a, okA := evalIndexExpr(u.Src(0), env)
+		b, okB := evalIndexExpr(u.Src(1), env)
+		if !okA || !okB || b == 0 {
+			return 0, false
+		}
+		return a / b, true
+	case uop.OpMod:
+		if u.NSrc() != 2 {
+			return 0, false
+		}
+		a, okA := evalIndexExpr(u.Src(0), env)
+		b, okB := evalIndexExpr(u.Src(1), env)
+		if !okA || !okB || b == 0 {
+			return 0, false
+		}
+		return a % b, true
+	default:
+		return 0, false
+	}
+}
+
 // tilableMatmulReduce returns the kernel's terminal OpReduce when the kernel
-// has the exact shape the tiled-reduce lowerer supports: SINK → END → STORE
-// feeding from an OpReduce whose element node is Mul(Index, Index) with no
-// indirect (OpGatherIdx) reads in either operand. Reports false for anything
-// else.
+// satisfies emitTiledReduce's exact contract: SINK -> END -> STORE(INDEX(param0,
+// m, n), REDUCE(OpAdd, Mul(INDEX(paramA, m, k), INDEX(paramB, k, n)), rK))
+// over concrete 2D non-transposed row-major operands with a single concrete
+// reduce axis (or its 2-range post-OptTile split) and no indirect reads.
+//
+// When bufs is non-empty, buffer ranks and [M, K] @ [K, N] -> [M, N] extents
+// are also verified against the kernel's buffer table.
 //
 // Two gates share this predicate:
-//   - applyTile: applicability (only this shape can be tiled);
-//   - applyLocal: whether a NON-DIVISIBLE local split is allowed - the
+//   - applyTileBufs: applicability (only this shape can be tiled);
+//   - applyLocalBufs: whether a NON-DIVISIBLE local split is allowed - the
 //     tiled-reduce lowerer masks every load and store by the real operand
 //     extents, so LOCAL padding never leaks into memory there, while the
 //     static store path indexes the output with the padded strides and has
 //     no tail mask.
-func tilableMatmulReduce(sink uop.UOp) (uop.UOp, bool) {
+func tilableMatmulReduce(sink uop.UOp, bufs []schedule.Buffer) (uop.UOp, bool) {
 	// NSrc guards keep this a pure structural predicate: synthetic or
 	// malformed sinks (e.g. renderer unit tests build SINKs with no srcs)
 	// report false instead of panicking on Src().
-	if sink.Op() != uop.OpSink || sink.NSrc() < 1 {
+	if sink.Op() != uop.OpSink || sink.NSrc() != 1 {
 		return uop.UOp{}, false
 	}
 	end := sink.Src(0)
@@ -147,29 +299,165 @@ func tilableMatmulReduce(sink uop.UOp) (uop.UOp, bool) {
 		return uop.UOp{}, false
 	}
 	store := end.Src(0)
-	if store.Op() != uop.OpStore || store.NSrc() < 2 {
+	if store.Op() != uop.OpStore || store.NSrc() != 2 {
+		return uop.UOp{}, false
+	}
+	dstIdx := store.Src(0)
+	if dstIdx.Op() != uop.OpIndex || dstIdx.NSrc() != 3 || dstIdx.Src(0).Op() != uop.OpParam {
+		return uop.UOp{}, false
+	}
+	if dstParam, ok := dstIdx.Src(0).Arg().(int64); !ok || dstParam != 0 {
 		return uop.UOp{}, false
 	}
 	reduce := store.Src(1)
-	if reduce.Op() != uop.OpReduce || reduce.NSrc() < 1 {
+	if reduce.Op() != uop.OpReduce || reduce.NSrc() < 2 {
 		return uop.UOp{}, false
 	}
 
-	// The tiled-reduce lowerer only supports Mul(Index, Index) element nodes.
+	// emitTiledReduce zero-fills masked tile lanes, which is only an identity
+	// for OpAdd reductions.
+	accOp, ok := reduce.Arg().(uop.Op)
+	if !ok || accOp != uop.OpAdd {
+		return uop.UOp{}, false
+	}
+
+	// Untiled matmuls have 1 reduce axis (K); post-OptTile matmuls have 2
+	// split reduce ranges (rk_outer, rk_inner). All must be concrete AxisReduce.
+	_, _, isTile := tileTagParse(reduce.Tag())
+	wantReduceRanges := 1
+	if isTile {
+		wantReduceRanges = 2
+	}
+	if reduce.NSrc()-1 != wantReduceRanges {
+		return uop.UOp{}, false
+	}
+	kRanges := make([]uop.UOp, wantReduceRanges)
+	kSize := int64(1)
+	for i := 0; i < wantReduceRanges; i++ {
+		r := reduce.Src(i + 1)
+		if r.Op() != uop.OpRange || uop.RangeIsSymbolic(r) {
+			return uop.UOp{}, false
+		}
+		ra, ok := r.Arg().(uop.RangeArg)
+		if !ok || ra.Type != uop.AxisReduce {
+			return uop.UOp{}, false
+		}
+		sz := uop.RangeSize(r)
+		if sz <= 0 {
+			return uop.UOp{}, false
+		}
+		kRanges[i] = r
+		kSize *= sz
+	}
+
+	// The tiled-reduce lowerer only supports Mul(Index(paramA, m, k), Index(paramB, k, n))
+	// with 2D input params and no indirect (OpGatherIdx) reads.
 	body := reduce.Src(0)
-	if body.Op() != uop.OpMul || body.NSrc() < 2 ||
-		body.Src(0).Op() != uop.OpIndex || body.Src(1).Op() != uop.OpIndex {
+	if body.Op() != uop.OpMul || body.NSrc() != 2 {
+		return uop.UOp{}, false
+	}
+	idxA, idxB := body.Src(0), body.Src(1)
+	if idxA.Op() != uop.OpIndex || idxB.Op() != uop.OpIndex ||
+		idxA.NSrc() != 3 || idxB.NSrc() != 3 {
+		return uop.UOp{}, false
+	}
+	if idxA.Src(0).Op() != uop.OpParam || idxB.Src(0).Op() != uop.OpParam {
+		return uop.UOp{}, false
+	}
+	paramA64, okA := idxA.Src(0).Arg().(int64)
+	paramB64, okB := idxB.Src(0).Arg().(int64)
+	if !okA || !okB || paramA64 < 1 || paramB64 < 1 {
+		return uop.UOp{}, false
+	}
+	if containsGatherIdx(idxA) || containsGatherIdx(idxB) {
 		return uop.UOp{}, false
 	}
 
-	// Indirect-index containment guard (Slice C). The tiled-reduce lowerer
-	// assumes both OpIndex operands flatten to affine arithmetic over loop
-	// counters. An OpGatherIdx anywhere in either operand's subtree breaks
-	// that assumption (the gather load cannot be hoisted into a coalesced
-	// tile-load), so the tiling rewrite must skip.
-	if containsGatherIdx(body.Src(0)) || containsGatherIdx(body.Src(1)) {
+	// Output loop space must have exactly 2 concrete parallel axes: M then N.
+	outAxes, ok := collectMatmulOutputAxes(end)
+	if !ok || len(outAxes) != 2 {
 		return uop.UOp{}, false
 	}
+	mLim, nLim, kLim := outAxes[0].size, outAxes[1].size, kSize
+
+	// When buffer metadata is present, verify concrete 2D shapes matching
+	// [M, K] @ [K, N] -> [M, N].
+	if len(bufs) > 0 {
+		paramA, paramB := int(paramA64), int(paramB64)
+		if paramA >= len(bufs) || paramB >= len(bufs) {
+			return uop.UOp{}, false
+		}
+		outShape := bufs[0].Shape
+		aShape := bufs[paramA].Shape
+		bShape := bufs[paramB].Shape
+		if len(outShape) != 2 || len(aShape) != 2 || len(bShape) != 2 {
+			return uop.UOp{}, false
+		}
+		if outShape[0] <= 0 || outShape[1] <= 0 ||
+			aShape[0] <= 0 || aShape[1] <= 0 ||
+			bShape[0] <= 0 || bShape[1] <= 0 {
+			return uop.UOp{}, false
+		}
+		if outShape[0] != aShape[0] || outShape[1] != bShape[1] || aShape[1] != bShape[0] {
+			return uop.UOp{}, false
+		}
+		if aShape[0] > mLim || bShape[1] > nLim || aShape[1] > kLim {
+			return uop.UOp{}, false
+		}
+		mLim, nLim, kLim = aShape[0], bShape[1], aShape[1]
+	}
+
+	// Verify exact non-transposed row-major indexing:
+	//   idxA(m, k) == (m, k), idxB(k, n) == (k, n).
+	// Testing unit basis steps and a combined point rejects transposed
+	// operands (including square A @ B.T), swapped operands, offsets/flips,
+	// and strided or broadcast index expressions.
+	type coord struct{ m, n, k int64 }
+	samples := []coord{{0, 0, 0}}
+	if mLim > 1 {
+		samples = append(samples, coord{1, 0, 0})
+	}
+	if nLim > 1 {
+		samples = append(samples, coord{0, 1, 0})
+	}
+	if kLim > 1 {
+		samples = append(samples, coord{0, 0, 1})
+	}
+	if mLim > 1 || nLim > 1 || kLim > 1 {
+		m1, n1, k1 := int64(0), int64(0), int64(0)
+		if mLim > 1 {
+			m1 = 1
+		}
+		if nLim > 1 {
+			n1 = 1
+		}
+		if kLim > 1 {
+			k1 = 1
+		}
+		samples = append(samples, coord{m1, n1, k1})
+	}
+	if len(bufs) > 0 || (!isTile && len(outAxes[0].ranges) == 1 && len(outAxes[1].ranges) == 1) {
+		samples = append(samples, coord{mLim - 1, nLim - 1, kLim - 1})
+	}
+
+	env := make(map[uint32]int64, len(outAxes[0].ranges)+len(outAxes[1].ranges)+len(kRanges))
+	for _, s := range samples {
+		bindAxisCoord(env, outAxes[0].ranges, s.m)
+		bindAxisCoord(env, outAxes[1].ranges, s.n)
+		bindAxisCoord(env, kRanges, s.k)
+
+		am, ok2 := evalIndexExpr(idxA.Src(1), env)
+		ak, ok3 := evalIndexExpr(idxA.Src(2), env)
+		bk, ok4 := evalIndexExpr(idxB.Src(1), env)
+		bn, ok5 := evalIndexExpr(idxB.Src(2), env)
+		if !ok2 || !ok3 || !ok4 || !ok5 {
+			return uop.UOp{}, false
+		}
+		if am != s.m || ak != s.k || bk != s.k || bn != s.n {
+			return uop.UOp{}, false
+		}
+	}
+
 	return reduce, true
 }
 
@@ -231,7 +519,7 @@ const vec4LoadTagSuffix = ":vec4"
 // index differs from the input's - the ActionSpace no-op filter sees a real
 // transform.
 func applyVec4Load(sink uop.UOp, bufs []schedule.Buffer) uop.UOp {
-	reduce, ok := tilableMatmulReduce(sink)
+	reduce, ok := tilableMatmulReduce(sink, bufs)
 	if !ok {
 		return sink
 	}
@@ -322,7 +610,7 @@ func Vec4LoadParams(sink uop.UOp) map[int]bool {
 	if !sink.Valid() {
 		return nil
 	}
-	reduce, ok := tilableMatmulReduce(sink)
+	reduce, ok := tilableMatmulReduce(sink, nil)
 	if !ok {
 		return nil
 	}
@@ -374,6 +662,10 @@ func localSplitDivides(sink uop.UOp, axisIdx int, localSize int) bool {
 }
 
 func applyLocal(sink uop.UOp, axisIdx int, localSize int) uop.UOp {
+	return applyLocalBufs(sink, axisIdx, localSize, nil)
+}
+
+func applyLocalBufs(sink uop.UOp, axisIdx int, localSize int, bufs []schedule.Buffer) uop.UOp {
 	if sink.Op() != uop.OpSink {
 		return sink
 	}
@@ -424,7 +716,7 @@ func applyLocal(sink uop.UOp, axisIdx int, localSize int) uop.UOp {
 	// kernels remains documented in multidim_dispatch_local_test.go.
 	if !uop.RangeIsSymbolic(targetRange) {
 		if S := uop.RangeSize(targetRange); S%L != 0 {
-			if _, ok := tilableMatmulReduce(sink); !ok {
+			if _, ok := tilableMatmulReduce(sink, bufs); !ok {
 				return sink
 			}
 		}
@@ -567,13 +859,23 @@ func containsGatherIdx(u uop.UOp) bool {
 }
 
 func applyTile(sink uop.UOp, axisIdx int, tileSize int) uop.UOp {
-	// Applicability gate (shared with applyLocal's non-divisible escape
-	// valve): only the Mul(Index, Index) reduce shape without indirect
-	// indices can be tiled. Return sink unchanged for anything else so the
-	// no-op filter in ActionSpace correctly excludes it from the beam search
+	return applyTileBufs(sink, axisIdx, tileSize, nil)
+}
+
+func applyTileBufs(sink uop.UOp, axisIdx int, tileSize int, bufs []schedule.Buffer) uop.UOp {
+	if tileSize <= 0 {
+		return sink
+	}
+	// Applicability gate (shared with applyLocalBufs's non-divisible escape
+	// valve): only concrete 2D non-transposed row-major OpAdd matmuls without
+	// indirect indices can be tiled. Return sink unchanged for anything else so
+	// the no-op filter in ActionSpace correctly excludes it from the beam search
 	// and the kernel stays correct under the elementwise lowering path.
-	reduce, ok := tilableMatmulReduce(sink)
+	reduce, ok := tilableMatmulReduce(sink, bufs)
 	if !ok {
+		return sink
+	}
+	if _, _, isTile := tileTagParse(reduce.Tag()); isTile {
 		return sink
 	}
 	arena := sink.Arena()

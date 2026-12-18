@@ -59,6 +59,7 @@ type generateRunner func(
 // via withStubGenerateRunner; production wires runGenerateNative inside
 // the registered handler.
 var generateRunnerFn generateRunner = runGenerateNative
+var sseMarshalTokenFn = json.Marshal
 
 // sseGenerateMaxTokens caps the tokens query so a single SSE request can't
 // kick off a 1M-token run. Matches the HTML control's max attribute.
@@ -145,7 +146,8 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusOK)
 	flusher.Flush()
 
-	ctx := r.Context()
+	ctx, cancel := context.WithCancel(r.Context())
+	defer cancel()
 
 	// Optional bundle sink. Same shape as the train handler: opening
 	// errors are non-fatal; the SSE stream still flows.
@@ -170,7 +172,9 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 	tokCh := make(chan tui.TokenSnapshot, 32)
 	startWall := time.Now()
 
+	doneCh := make(chan struct{})
 	go func() {
+		defer close(doneCh)
 		defer close(tokCh)
 		_ = generateRunnerFn(ctx, model, prompt, tokens, compare, func(s tui.TokenSnapshot) {
 			select {
@@ -182,6 +186,7 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 
 	var lastTokenWrite time.Time
 	totalTokens := 0
+	marshalErr := false
 	for tok := range tokCh {
 		isLifecycle := tok.Phase == tui.PhaseInit ||
 			tok.Phase == tui.PhaseDone ||
@@ -212,11 +217,13 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 
-		body, err := json.Marshal(tok)
+		body, err := sseMarshalTokenFn(tok)
 		if err != nil {
 			_, _ = fmt.Fprintf(w, "event: error\ndata: %s\n\n",
 				jsonString("token snapshot marshal: "+err.Error()))
 			flusher.Flush()
+			marshalErr = true
+			cancel()
 			break
 		}
 		_, _ = fmt.Fprintf(w, "data: %s\n\n", body)
@@ -226,11 +233,16 @@ func handleSSEGenerate(w http.ResponseWriter, r *http.Request) {
 		}
 
 		if ctx.Err() != nil {
+			cancel()
 			break
 		}
 	}
 
-	if ctx.Err() == nil {
+	// Wait for the background runner to stop and release execution locks before
+	// finalizing the bundle or returning.
+	<-doneCh
+
+	if !marshalErr && ctx.Err() == nil {
 		// `event: done` terminator carries the run totals so the client
 		// can flip the "save run" link without re-counting tokens.
 		wallMs := time.Since(startWall).Milliseconds()

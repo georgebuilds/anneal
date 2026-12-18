@@ -126,38 +126,29 @@ func (j *JIT) RealizeWithBinding(binding map[string]int64, tensors ...*Tensor) e
 // ── Capture paths ──────────────────────────────────────────────────────────────
 
 func (j *JIT) captureStatic(tensors []*Tensor, fl []jitLeaf) error {
-	if err := Realize(tensors...); err != nil {
+	items, outBufBySrc, err := realizeStatic(tensors)
+	if err != nil {
 		return err
 	}
-	return j.storeCapture(tensors, fl, false)
+	return j.storeCapture(tensors, fl, items, outBufBySrc, false)
 }
 
 func (j *JIT) captureSym(binding map[string]int64, tensors []*Tensor, fl []jitLeaf) error {
-	if err := RealizeWithBinding(binding, tensors...); err != nil {
+	items, outBufBySrc, err := realizeSym(binding, tensors)
+	if err != nil {
 		return err
 	}
-	return j.storeCapture(tensors, fl, true)
+	return j.storeCapture(tensors, fl, items, outBufBySrc, true)
 }
 
-// storeCapture records the execution plan after a successful Realize call.
-// It re-builds the same sink (interned → cache hit within this arena), retrieves
-// the items from the arena-local schedule cache, and stores them on j.
-func (j *JIT) storeCapture(tensors []*Tensor, fl []jitLeaf, symbolic bool) error {
-	a := tensors[0].arena()
+// storeCapture records the BEAM-optimized execution plan returned by a
+// successful realizeStatic/realizeSym call so replays execute the same tuned
+// kernels without re-scheduling or dropping BEAM opts.
+func (j *JIT) storeCapture(tensors []*Tensor, fl []jitLeaf, realizedItems []schedule.ExecItem, outBufBySrc []uint32, symbolic bool) error {
 	device := tensors[0].device
 
-	// Rebuild the sink - because OpSink is interned, the same srcs → same index
-	// within this arena → CreateSchedule below is guaranteed to be a cache hit.
-	srcs := make([]uop.UOp, len(tensors))
-	for i, t := range tensors {
-		srcs[i] = t.node
-	}
-	sink := a.New(uop.OpSink, uop.Dtypes.Void, srcs, nil, nil)
-
-	// Cache hit: items already computed and stored by the Realize call above.
-	// outBufBySrc carries the by-identity output attribution (capture-arena
-	// buffer indices), which the executor reuses verbatim on replay.
-	items, outBufBySrc := schedule.CreateScheduleWithOutputs(sink, device)
+	items := make([]schedule.ExecItem, len(realizedItems))
+	copy(items, realizedItems)
 	if wgsl, ok := DefaultExecutor.(backend.WGSLCapableExecutor); ok && wgsl.CanRunWGSL() {
 		for i := range items {
 			if items[i].WGSL != "" {
