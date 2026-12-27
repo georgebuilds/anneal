@@ -40,7 +40,6 @@ func TestE2E_ChordNavigation(t *testing.T) {
 		path string
 	}
 	chords := []chord{
-		{"d", "/"},
 		{"v", "/v/mlp"},
 		{"k", "/k/mlp"},
 		{"x", "/x/Add"},
@@ -48,6 +47,7 @@ func TestE2E_ChordNavigation(t *testing.T) {
 		{"g", "/g/nanogpt"},
 		{"h", "/h"},
 		{"r", "/d"},
+		{"d", "/"},
 	}
 
 	if err := chromedp.Do(ctx,
@@ -58,16 +58,10 @@ func TestE2E_ChordNavigation(t *testing.T) {
 	}
 
 	for _, c := range chords {
-		// Reset to a path that isn't the destination so a no-op chord is
-		// detectable. The studio path is `/`; for `g d` we seed from `/h`.
-		seed := "/h"
-		if c.path == "/h" {
-			seed = "/"
-		}
+		// Each chord targets a different view while keeping the same SPA
+		// session, so a chord that does nothing leaves the wrong URL.
 		var got string
 		err := chromedp.Do(ctx,
-			chromedp.Navigate(base+seed),
-			chromedp.WaitVisible(chromedp.CSS(`.nav-item[data-view="studio"]`)),
 			// Focus <main> first so document.activeElement isn't an input
 			// (the keyboard handler bails on INPUT/TEXTAREA/SELECT).
 			chromedp.Focus(chromedp.CSS(`#main`)),
