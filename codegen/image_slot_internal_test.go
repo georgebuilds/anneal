@@ -77,14 +77,14 @@ func TestLowerImageSlot_ZeroStridePanics(t *testing.T) {
 
 // TestLowerImageSlot_ConstPlaceholderRange pins the size-1-dim placeholder
 // handling: an OpConst loopRange entry (freshRanges collapses size-1 dims to
-// const 0) registers "0u" and contributes no per-lane let.
+// const 0) registers an abstract integer and contributes no per-lane let.
 func TestLowerImageSlot_ConstPlaceholderRange(t *testing.T) {
 	l, r, body := newImageSlotLowerer()
 	cst := r.Arena().New(uop.OpConst, uop.Dtypes.Index, nil, int64(0), nil)
 	instrs := l.lowerImageSlot(body, []uop.UOp{cst, r},
 		[]strideAcc{{constPart: 4}, {constPart: 1}}, 4)
-	if got := l.exprOf[cst.Index()]; got != "0u" {
-		t.Errorf("const placeholder exprOf = %q, want %q", got, "0u")
+	if got := l.exprOf[cst.Index()]; got != "0" {
+		t.Errorf("const placeholder exprOf = %q, want %q", got, "0")
 	}
 	var lets int
 	for _, ins := range instrs {
@@ -94,6 +94,37 @@ func TestLowerImageSlot_ConstPlaceholderRange(t *testing.T) {
 	}
 	if lets != 1 {
 		t.Errorf("expected exactly 1 per-lane range let (const placeholder skipped), got %d", lets)
+	}
+}
+
+func TestUnitDimensionKeepsIndexArithmeticSigned(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		dtype *uop.DType
+	}{
+		{"scalar", uop.Dtypes.Float32},
+		{"image", uop.Dtypes.ImageFloat32},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := uop.NewArena(64)
+			unit := a.New(uop.OpConst, uop.Dtypes.Index, nil, int64(0), nil)
+			bound := a.New(uop.OpConst, uop.Dtypes.Index, nil, int64(4), nil)
+			r := a.New(uop.OpRange, uop.Dtypes.Index, []uop.UOp{bound}, uop.RangeArg{ID: 0, Type: uop.AxisLoop}, nil)
+			offset := a.New(uop.OpAdd, uop.Dtypes.Index, []uop.UOp{r, unit}, nil, nil)
+			body := a.New(uop.OpCast, uop.Dtypes.Float32, []uop.UOp{offset}, nil, nil)
+			out := a.New(uop.OpParam, tc.dtype, nil, int64(0), nil)
+			index := a.New(uop.OpIndex, uop.Dtypes.Void, []uop.UOp{out, r, unit}, nil, nil)
+			store := a.New(uop.OpStore, uop.Dtypes.Void, []uop.UOp{index, body}, nil, nil)
+			end := a.New(uop.OpEnd, uop.Dtypes.Void, []uop.UOp{store, r, unit}, nil, nil)
+			sink := a.New(uop.OpSink, uop.Dtypes.Void, []uop.UOp{end}, uop.KernelInfo{NumParams: 1}, nil)
+			wgsl := RenderWGSL(schedule.ExecItem{
+				Ast:  sink,
+				Bufs: []schedule.Buffer{{DType: tc.dtype, Size: 4}},
+			}).WGSL
+			if !strings.Contains(wgsl, ": i32 = (r0 + 0);") {
+				t.Fatalf("unit-axis index must add an abstract integer to i32, WGSL:\n%s", wgsl)
+			}
+		})
 	}
 }
 

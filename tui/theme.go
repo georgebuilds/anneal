@@ -3,7 +3,11 @@
 // Color is never the sole carrier - shapes/labels pair with every color (§9).
 package tui
 
-import "github.com/charmbracelet/lipgloss"
+import (
+	"os"
+
+	"charm.land/lipgloss/v2"
+)
 
 // Color token constants - exact hexes from DESIGN.md §3.3.
 // Exported for tests so they can verify the values match the spec precisely.
@@ -44,6 +48,10 @@ type theme struct {
 }
 
 func newTheme() *theme {
+	// Lip Gloss v2 renders styles independent of the output color profile.
+	if os.Getenv("NO_COLOR") != "" {
+		return &theme{}
+	}
 	return &theme{
 		header:   lipgloss.NewStyle().Background(lipgloss.Color(ColorSurface)).Foreground(lipgloss.Color(ColorText)),
 		text:     lipgloss.NewStyle().Foreground(lipgloss.Color(ColorText)),

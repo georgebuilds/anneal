@@ -30,6 +30,16 @@ func TestMain(m *testing.M) {
 func TestCLIScripts(t *testing.T) {
 	testscript.Run(t, testscript.Params{
 		Dir: "testdata/script",
+		Setup: func(env *testscript.Env) error {
+			// Testscript starts with a clean environment. Let the doctor
+			// subprocess use the same explicitly selected driver as hasGPU.
+			for _, key := range []string{"VK_DRIVER_FILES", "VK_ICD_FILENAMES"} {
+				if value, ok := os.LookupEnv(key); ok {
+					env.Setenv(key, value)
+				}
+			}
+			return nil
+		},
 		Condition: func(cond string) (bool, error) {
 			if cond == "gpu" {
 				return hasGPU(), nil

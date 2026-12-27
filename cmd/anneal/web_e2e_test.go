@@ -24,6 +24,7 @@ import (
 	"context"
 	"errors"
 	"net/http/httptest"
+	"os"
 	"os/exec"
 	"runtime"
 	"strings"
@@ -33,10 +34,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// e2eTimeout caps each browser test. Chrome cold-start on macOS is ~600ms;
-// 25s gives a generous ceiling for the slowest CI runner without making
-// failures hang forever.
-const e2eTimeout = 25 * time.Second
+// e2eTimeout bounds browser startup and actions even on a busy build host.
+const e2eTimeout = time.Minute
 
 // findChrome returns the absolute path to a Chrome / Chromium executable, or
 // an error if none is reachable. We probe the same locations chromedp's own
@@ -76,17 +75,19 @@ func findChrome() (string, error) {
 }
 
 // newE2E boots an in-process studio server and a chromedp browser context.
-// Returns the server URL and a context the caller can hand to chromedp.Run.
-// All resources are torn down via t.Cleanup; the test only has to call Run.
+// Returns the server URL and a context for chromedp actions.
+// All resources are torn down via t.Cleanup.
 //
-// If Chrome cannot be located OR the allocator can't spawn the browser, the
-// test is skipped (not failed). This matches the contract from the task brief
-// - the foundation tests should never block CI on a missing browser.
+// A missing Chrome installation is optional for local tests. CI requires a
+// browser, and an installed browser that cannot start fails the test.
 func newE2E(t *testing.T) (string, context.Context) {
 	t.Helper()
 
 	chromePath, err := findChrome()
 	if err != nil {
+		if os.Getenv("ANNEAL_REQUIRE_CHROME") == "1" {
+			t.Fatalf("e2e: %v", err)
+		}
 		t.Skipf("e2e: %v", err)
 	}
 
@@ -113,19 +114,42 @@ func newE2E(t *testing.T) (string, context.Context) {
 	t.Cleanup(browserCancel)
 
 	// Apply the per-test timeout to the browser context itself so any action
-	// - including the implicit Start() inside the first chromedp.Run - is
+	// including the implicit startup inside the first chromedp.Do, is
 	// bounded. Without this, a missing-Chrome binary could hang for the full
 	// `go test` timeout (10m default).
 	timedCtx, timeoutCancel := context.WithTimeout(browserCtx, e2eTimeout)
 	t.Cleanup(timeoutCancel)
 
-	// Probe that the browser actually starts. If it doesn't (e.g. the binary
-	// exists but lacks the right runtime libs in a stripped CI image), Skip.
-	if err := chromedp.Run(timedCtx); err != nil {
-		t.Skipf("e2e: cannot start Chrome: %v", err)
+	// Start the browser before running any navigation or assertions.
+	if err := chromedp.Do(timedCtx); err != nil {
+		t.Fatalf("e2e: cannot start Chrome: %v", err)
 	}
 
 	return srv.URL, timedCtx
+}
+
+// captureBrowserResult collects a typed result within an ordered Do sequence.
+func captureBrowserResult[T any](action chromedp.Action[T], result *T) chromedp.Action[chromedp.Void] {
+	return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		value, err := action(ctx, target)
+		if err == nil && result != nil {
+			*result = value
+		}
+		return err
+	})
+}
+
+func evaluateBrowser[T any](expression string, result *T) chromedp.Action[chromedp.Void] {
+	return captureBrowserResult(chromedp.Evaluate[T](expression), result)
+}
+
+func readBrowserAttribute(selector, name string, value *string) chromedp.Action[chromedp.Void] {
+	action := chromedp.AttributeValue(chromedp.CSS(selector), name)
+	return chromedp.Func(func(ctx context.Context, target *chromedp.Target) error {
+		result, err := action(ctx, target)
+		*value = result.Value
+		return err
+	})
 }
 
 // ── 1. foundation ───────────────────────────────────────────────────────────
@@ -136,10 +160,10 @@ func newE2E(t *testing.T) (string, context.Context) {
 func TestE2E_RootLoads(t *testing.T) {
 	base, ctx := newE2E(t)
 	var title string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`.hero-quote`, chromedp.ByQuery),
-		chromedp.Title(&title),
+		chromedp.WaitVisible(chromedp.CSS(`.hero-quote`)),
+		captureBrowserResult(chromedp.Title(), &title),
 	)
 	if err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -158,13 +182,13 @@ func TestE2E_RootLoads(t *testing.T) {
 func TestE2E_NoMissingWasmConsoleError(t *testing.T) {
 	base, ctx := newE2E(t)
 	var workerLoaded bool
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#brand-mark`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#brand-mark`)),
 		// document.querySelector('meta[name="anneal-worker"]') must be null
 		// in W0; if it ever stops being null, this test will tell us to
 		// update the wasm-shipped assertions too.
-		chromedp.Evaluate(`!!document.querySelector('meta[name="anneal-worker"]')`, &workerLoaded),
+		evaluateBrowser(`!!document.querySelector('meta[name="anneal-worker"]')`, &workerLoaded),
 	)
 	if err != nil {
 		t.Fatalf("navigate: %v", err)
@@ -186,15 +210,15 @@ func TestE2E_ThemeCycleAndPersist(t *testing.T) {
 	// state in this browser profile (unlikely; chromedp gives us a clean
 	// user-data-dir per allocator, but belt-and-braces).
 	var before, afterOne, afterReload string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#themeToggle`, chromedp.ByQuery),
-		chromedp.Evaluate(`localStorage.removeItem('anneal-theme'); document.documentElement.setAttribute('data-theme','system'); document.documentElement.getAttribute('data-theme')`, &before),
-		chromedp.Click(`#themeToggle`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.documentElement.getAttribute('data-theme')`, &afterOne),
+		chromedp.WaitVisible(chromedp.CSS(`#themeToggle`)),
+		evaluateBrowser(`localStorage.removeItem('anneal-theme'); document.documentElement.setAttribute('data-theme','system'); document.documentElement.getAttribute('data-theme')`, &before),
+		chromedp.Click(chromedp.CSS(`#themeToggle`)),
+		evaluateBrowser(`document.documentElement.getAttribute('data-theme')`, &afterOne),
 		chromedp.Reload(),
-		chromedp.WaitVisible(`#themeToggle`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.documentElement.getAttribute('data-theme')`, &afterReload),
+		chromedp.WaitVisible(chromedp.CSS(`#themeToggle`)),
+		evaluateBrowser(`document.documentElement.getAttribute('data-theme')`, &afterReload),
 	)
 	if err != nil {
 		t.Fatalf("theme cycle: %v", err)
@@ -217,14 +241,14 @@ func TestE2E_ThemeCycleAndPersist(t *testing.T) {
 func TestE2E_ThemeQueryParamOverride(t *testing.T) {
 	base, ctx := newE2E(t)
 	var theme string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
 		// Seed localStorage with something OTHER than light so the URL
 		// override is the only path that can produce 'light'.
-		chromedp.Evaluate(`localStorage.setItem('anneal-theme','dark')`, nil),
+		captureBrowserResult(chromedp.Evaluate[bool](`localStorage.setItem('anneal-theme','dark'); true`), nil),
 		chromedp.Navigate(base+"/?theme=light"),
-		chromedp.WaitVisible(`#themeToggle`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.documentElement.getAttribute('data-theme')`, &theme),
+		chromedp.WaitVisible(chromedp.CSS(`#themeToggle`)),
+		evaluateBrowser(`document.documentElement.getAttribute('data-theme')`, &theme),
 	)
 	if err != nil {
 		t.Fatalf("theme override: %v", err)

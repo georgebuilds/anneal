@@ -737,7 +737,8 @@ func (l *lowerer) lowerSink() []Instr {
 
 			for i, rg := range levelRanges {
 				if rg.u.Op() == uop.OpConst {
-					l.exprOf[rg.u.Index()] = "0u"
+					// Unit axes still participate in signed index arithmetic.
+					l.exprOf[rg.u.Index()] = constLiteral(rg.u)
 					continue
 				}
 				sym := uop.RangeIsSymbolic(rg.u)
@@ -1019,7 +1020,7 @@ func (l *lowerer) lowerImageSlot(body uop.UOp, loopRanges []uop.UOp, globalStrid
 	// arithmetic with _img_flat as the base instead of gid_x.
 	for i, r := range loopRanges {
 		if r.Op() == uop.OpConst {
-			l.exprOf[r.Index()] = "0u"
+			l.exprOf[r.Index()] = constLiteral(r)
 			continue
 		}
 		ra := r.Arg().(uop.RangeArg)

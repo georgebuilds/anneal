@@ -21,9 +21,9 @@ import (
 func viewSmoke(t *testing.T, path, landmark string) {
 	t.Helper()
 	base, ctx := newE2E(t)
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+path),
-		chromedp.WaitVisible(landmark, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(landmark)),
 		// Settle: give async renderers (doctor: fetch /api/device, explain:
 		// wasm.call rejection path) one tick to finish so a follow-up
 		// Evaluate would see a stable DOM. WaitVisible already returned; the
@@ -83,11 +83,11 @@ func TestE2E_ViewHistory(t *testing.T) {
 func TestE2E_StudioHomeHasDropzones(t *testing.T) {
 	base, ctx := newE2E(t)
 	var onnxLabel string
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#onnx-dropzone`, chromedp.ByQuery),
-		chromedp.WaitVisible(`#tensor-dropzone`, chromedp.ByQuery),
-		chromedp.AttributeValue(`#onnx-dropzone`, "aria-label", &onnxLabel, nil, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#onnx-dropzone`)),
+		chromedp.WaitVisible(chromedp.CSS(`#tensor-dropzone`)),
+		readBrowserAttribute(`#onnx-dropzone`, "aria-label", &onnxLabel),
 	); err != nil {
 		t.Fatalf("studio dropzones: %v", err)
 	}

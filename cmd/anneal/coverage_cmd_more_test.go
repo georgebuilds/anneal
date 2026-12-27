@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/anneal/backend"
 	"github.com/georgebuilds/anneal/backend/cpu"
@@ -801,9 +801,8 @@ func TestRunGenerateNative_GPUBodies(t *testing.T) {
 // ── TUI training path (headless bubbletea) ────────────────────────────────
 
 // TestTrainWithTUI_CPU drives the bubbletea training path headlessly: it sets
-// up the CPU executor, injects scripted program options (no alt-screen, a
-// reader that immediately sends "q" so the program exits, and a discard
-// output), then runs a 1-step mlp train. This covers trainWithTUI end to end
+// up the CPU executor, passes a reader that sends "q" to exit the dashboard,
+// and runs a 1-step mlp train. This covers trainWithTUI end to end
 // without a real terminal or GPU.
 func TestTrainWithTUI_CPU(t *testing.T) {
 	dev, err := cpu.Open()
@@ -813,25 +812,14 @@ func TestTrainWithTUI_CPU(t *testing.T) {
 	t.Cleanup(func() { tensor.DefaultExecutor = nil; dev.Close() })
 	tensor.DefaultExecutor = dev
 
-	// Inject headless program options: feed "q" on input so the TUI exits as
-	// soon as training finishes, render to an in-memory buffer (no TTY).
-	restore := teaProgramOpts
-	teaProgramOpts = func() []tea.ProgramOption {
-		return []tea.ProgramOption{
-			tea.WithInput(strings.NewReader("q")),
-			tea.WithOutput(&bytes.Buffer{}),
-			tea.WithoutSignals(),
-			tea.WithoutRenderer(),
-		}
-	}
-	defer func() { teaProgramOpts = restore }()
-
 	ex, err := examples.Get("mlp")
 	if err != nil {
 		t.Fatalf("examples.Get(mlp): %v", err)
 	}
 	cfg := examples.TrainConfig{Steps: 1, LR: 0.05, LogEvery: 1, Batch: 4}
-	code := trainWithTUI(ex, cfg, "cpu (test)", "cpu", "cpu", nil)
+	code := trainWithTUI(ex, cfg, "cpu (test)", "cpu", "cpu", nil,
+		tea.WithContext(t.Context()), tea.WithInput(strings.NewReader("q")),
+		tea.WithOutput(&bytes.Buffer{}), tea.WithoutSignals(), tea.WithoutRenderer())
 	if code != 0 {
 		t.Fatalf("trainWithTUI = %d, want 0", code)
 	}

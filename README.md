@@ -39,7 +39,7 @@ In the visualizer (and throughout the project) color encodes architecture:
 
 ## Quickstart
 
-For the [course](https://georgebuilds.github.io/anneal/tutorial/), install the CLI with Go 1.26.3 or newer. Put Go’s install directory (`GOBIN`, or `$(go env GOPATH)/bin` by default) on your `PATH`.
+For the [course](https://georgebuilds.github.io/anneal/tutorial/), install the CLI with Go 1.26.12 or newer. Put Go’s install directory (`GOBIN`, or `$(go env GOPATH)/bin` by default) on your `PATH`.
 
 ```bash
 go install github.com/georgebuilds/anneal/cmd/anneal@latest
