@@ -6,7 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/georgebuilds/anneal/schedule"
 	"github.com/georgebuilds/anneal/tui"
@@ -28,7 +29,7 @@ func viewWith(m tui.Model, msgs ...tea.Msg) string {
 	for _, msg := range msgs {
 		cur, _ = cur.Update(msg)
 	}
-	return cur.View()
+	return cur.View().Content
 }
 
 // stripANSI removes ANSI escape sequences from s for plain-text comparison.
@@ -114,7 +115,7 @@ func TestShapeSymbolsDistinct(t *testing.T) {
 func TestNoColorLegendLossless(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 
-	view := stripANSI(baseModel().View())
+	view := stripANSI(baseModel().View().Content)
 
 	for _, sym := range []string{tui.SymForward, tui.SymBackward, tui.SymFused} {
 		if !strings.Contains(view, sym) {
@@ -132,7 +133,7 @@ func TestNoColorLegendLossless(t *testing.T) {
 func TestNoColorNoANSI(t *testing.T) {
 	t.Setenv("NO_COLOR", "1")
 
-	if strings.Contains(baseModel().View(), "\033[") {
+	if strings.Contains(baseModel().View().Content, "\033[") {
 		t.Error("NO_COLOR mode produced ANSI escape codes - color must be fully suppressed")
 	}
 }
@@ -142,7 +143,7 @@ func TestNoColorNoANSI(t *testing.T) {
 // TestSentenceCase verifies labels use sentence case - no Title Case, no ALL
 // CAPS (DESIGN.md §9).
 func TestSentenceCase(t *testing.T) {
-	view := stripANSI(baseModel().View())
+	view := stripANSI(baseModel().View().Content)
 
 	banned := []string{
 		"LOSS", "STEP", "FORWARD", "BACKWARD", "FUSED", "LEGEND",
@@ -172,6 +173,52 @@ func TestLayout80Col(t *testing.T) {
 
 	if w := maxLineWidth(view); w > 80 {
 		t.Errorf("at width=80, longest line is %d characters (want ≤80)\nview:\n%s", w, stripANSI(view))
+	}
+}
+
+func TestDashboardAlternateScreenAndResize(t *testing.T) {
+	var m tea.Model = baseModel()
+	for _, width := range []int{100, 60} {
+		m, _ = m.Update(tea.WindowSizeMsg{Width: width, Height: 24})
+		view := m.View()
+		if !view.AltScreen {
+			t.Fatal("dashboard must request the alternate screen")
+		}
+		header, _, _ := strings.Cut(view.Content, "\n")
+		if got := lipgloss.Width(header); got != width {
+			t.Errorf("header width after resize = %d, want %d", got, width)
+		}
+	}
+}
+
+func TestDashboardQuitsOnKeyPress(t *testing.T) {
+	q := tea.Key{Code: 'q', Text: "q"}
+	ctrlC := tea.Key{Code: 'c', Mod: tea.ModCtrl}
+	for _, tc := range []struct {
+		name string
+		msg  tea.Msg
+		quit bool
+	}{
+		{"q", tea.KeyPressMsg(q), true},
+		{"ctrl+c", tea.KeyPressMsg(ctrlC), true},
+		{"release q", tea.KeyReleaseMsg(q), false},
+		{"release ctrl+c", tea.KeyReleaseMsg(ctrlC), false},
+		{"other key", tea.KeyPressMsg{Code: 'x', Text: "x"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, cmd := baseModel().Update(tc.msg)
+			if !tc.quit && cmd != nil {
+				t.Fatal("unexpected command for non-quit input")
+			}
+			if tc.quit {
+				if cmd == nil {
+					t.Fatal("quit key did not produce a command")
+				}
+				if msg := cmd(); msg != tea.Quit() {
+					t.Errorf("command produced %T, want %T", msg, tea.Quit())
+				}
+			}
+		})
 	}
 }
 
@@ -241,7 +288,7 @@ func TestDoneVisible(t *testing.T) {
 
 // TestHeaderContent verifies device, model, backend, and "anneal train" appear.
 func TestHeaderContent(t *testing.T) {
-	view := stripANSI(baseModel().View())
+	view := stripANSI(baseModel().View().Content)
 	for _, want := range []string{"Apple M3 Pro", "mlp", "Metal", "anneal train"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("header missing %q; view:\n%s", want, view)
@@ -251,7 +298,7 @@ func TestHeaderContent(t *testing.T) {
 
 // TestFooterKeyBindings verifies footer shows q→quit and v→viz.
 func TestFooterKeyBindings(t *testing.T) {
-	view := stripANSI(baseModel().View())
+	view := stripANSI(baseModel().View().Content)
 	for _, want := range []string{"q →", "quit", "v →", "viz"} {
 		if !strings.Contains(view, want) {
 			t.Errorf("footer missing %q; view:\n%s", want, view)

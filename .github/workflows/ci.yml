@@ -29,7 +29,12 @@ jobs:
           DEBIAN_FRONTEND: noninteractive
 
       - name: Build
-        run: go build ./...
+        run: |
+          go build ./...
+          make build
+
+      - name: Exercise dashboard in a pseudoterminal
+        run: python3 scripts/smoke-tui.py bin/anneal
 
       - name: Test
         # -p 1 keeps peak memory bounded: the Vulkan SW renderer (lavapipe)
@@ -47,6 +52,7 @@ jobs:
         # runtime without skipping tests or relaxing -p 1 memory bounds.
         run: go test -short -timeout=25m -p 1 -coverprofile=coverage.txt ./...
         env:
+          ANNEAL_REQUIRE_CHROME: "1"
           GOTRACEBACK: crash
           GOMEMLIMIT: 8GiB
 
@@ -67,6 +73,25 @@ jobs:
         uses: golangci/golangci-lint-action@v9
         with:
           version: latest
+
+  go-next:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version: "1.27.x"
+
+      - name: Build packages and exercise CPU CLI and browser behavior
+        run: |
+          go build ./...
+          go test -short -p 1 ./tui ./cmd/anneal -run '^(TestDashboard|TestNoColor|TestE2E_|TestCLIScripts|TestTrainWithTUI_CPU)'
+        env:
+          ANNEAL_NO_GPU: "1"
+          ANNEAL_REQUIRE_CHROME: "1"
 
   web:
     # Frontend (web/studio.js, web/worker.js) tested under jsdom with Vitest.

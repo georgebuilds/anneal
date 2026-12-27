@@ -67,7 +67,7 @@ same way: `anneal train <model>`. Useful flags: `--steps=N`, `--batch=N`,
 
 ## Requirements
 
-- Go 1.26.3 or newer.
+- Go 1.26.12 or newer.
 - A WebGPU-capable GPU: Metal (macOS), Vulkan (Linux), or D3D12 (Windows). On
   Linux a software renderer (lavapipe) also works for CPU-class throughput.
 - No Python, no CUDA, no C compiler. The WebGPU driver is linked at runtime.

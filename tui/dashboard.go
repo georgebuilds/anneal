@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strings"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 
 	"github.com/georgebuilds/anneal/schedule"
 )
@@ -113,7 +113,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 		m.height = msg.Height
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "q", "ctrl+c":
 			return m, tea.Quit
@@ -215,8 +215,14 @@ func applyStats(s *Snapshot, c schedule.CompilerStats) {
 	s.Pass = c.Pass
 }
 
-// View renders the complete dashboard.
-func (m Model) View() string {
+// View renders the dashboard and requests the terminal's alternate screen.
+func (m Model) View() tea.View {
+	view := tea.NewView(m.viewContent())
+	view.AltScreen = true
+	return view
+}
+
+func (m Model) viewContent() string {
 	w := m.width
 	if w < 40 {
 		w = 40
@@ -314,7 +320,7 @@ func (m Model) renderMetrics(w int) string {
 	}
 
 	// Loss value in teal: it is a forward-pass metric (forward=teal per DD1).
-	// In NO_COLOR mode lipgloss strips the color; the label "loss" identifies it.
+	// The label "loss" also identifies it in NO_COLOR mode.
 	lossStr := t.forward.Render(fmt.Sprintf("%.6f", m.snap.Loss))
 	spark := sparkline(m.snap.LossHistory, 20)
 	return fmt.Sprintf("  %s  %s  %s", t.muted.Render("loss"), lossStr, t.muted.Render(spark))

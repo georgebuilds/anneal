@@ -20,12 +20,12 @@ import (
 // studio.js (1s window) does not lapse between presses. Each KeyEvent is its
 // own keydown so the leader is armed on the first event before the second
 // arrives.
-func pressChord(dest string) chromedp.Action {
-	return chromedp.Tasks{
+func pressChord(dest string) chromedp.Action[chromedp.Void] {
+	return chromedp.Steps(
 		chromedp.KeyEvent("g"),
-		chromedp.Sleep(50 * time.Millisecond),
+		chromedp.Sleep(50*time.Millisecond),
 		chromedp.KeyEvent(dest),
-	}
+	)
 }
 
 // TestE2E_ChordNavigation drives every documented `g <key>` chord and
@@ -50,9 +50,9 @@ func TestE2E_ChordNavigation(t *testing.T) {
 		{"r", "/d"},
 	}
 
-	if err := chromedp.Run(ctx,
+	if err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`.nav-item[data-view="studio"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.nav-item[data-view="studio"]`)),
 	); err != nil {
 		t.Fatalf("initial load: %v", err)
 	}
@@ -65,15 +65,15 @@ func TestE2E_ChordNavigation(t *testing.T) {
 			seed = "/"
 		}
 		var got string
-		err := chromedp.Run(ctx,
+		err := chromedp.Do(ctx,
 			chromedp.Navigate(base+seed),
-			chromedp.WaitVisible(`.nav-item[data-view="studio"]`, chromedp.ByQuery),
+			chromedp.WaitVisible(chromedp.CSS(`.nav-item[data-view="studio"]`)),
 			// Focus <main> first so document.activeElement isn't an input
 			// (the keyboard handler bails on INPUT/TEXTAREA/SELECT).
-			chromedp.Focus(`#main`, chromedp.ByQuery),
+			chromedp.Focus(chromedp.CSS(`#main`)),
 			pressChord(c.key),
 			chromedp.Sleep(150*time.Millisecond),
-			chromedp.Evaluate(`window.location.pathname`, &got),
+			evaluateBrowser(`window.location.pathname`, &got),
 		)
 		if err != nil {
 			t.Fatalf("chord g %s: %v", c.key, err)
@@ -88,19 +88,38 @@ func TestE2E_ChordNavigation(t *testing.T) {
 func TestE2E_SlashFocusesSearch(t *testing.T) {
 	base, ctx := newE2E(t)
 	var activeID string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#search`, chromedp.ByQuery),
-		chromedp.Focus(`#main`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`#search`)),
+		chromedp.Focus(chromedp.CSS(`#main`)),
 		chromedp.KeyEvent("/"),
 		chromedp.Sleep(80*time.Millisecond),
-		chromedp.Evaluate(`document.activeElement && document.activeElement.id`, &activeID),
+		evaluateBrowser(`document.activeElement && document.activeElement.id`, &activeID),
 	)
 	if err != nil {
 		t.Fatalf("slash focus: %v", err)
 	}
 	if activeID != "search" {
 		t.Fatalf("after `/`, document.activeElement.id = %q, want %q", activeID, "search")
+	}
+}
+
+func TestE2E_ChordIsOrdinaryTextInSearch(t *testing.T) {
+	base, ctx := newE2E(t)
+	search := chromedp.CSS("#search")
+	var value, path string
+	if err := chromedp.Do(ctx,
+		chromedp.Navigate(base+"/"),
+		chromedp.WaitVisible(search),
+		chromedp.Focus(search),
+		pressChord("v"),
+		captureBrowserResult(chromedp.Value(search), &value),
+		evaluateBrowser(`location.pathname`, &path),
+	); err != nil {
+		t.Fatal(err)
+	}
+	if value != "gv" || path != "/" {
+		t.Errorf("typing gv in search left value %q at path %q, want %q at /", value, path, "gv")
 	}
 }
 
@@ -114,36 +133,36 @@ func TestE2E_HelpModalOpenCloseAndFocusTrap(t *testing.T) {
 
 	var hiddenBefore, hiddenAfterOpen, hiddenAfterEsc bool
 	var trappedID string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`#helpToggle`, chromedp.ByQuery),
-		chromedp.Evaluate(`document.getElementById('keyboard-help').hidden`, &hiddenBefore),
+		chromedp.WaitVisible(chromedp.CSS(`#helpToggle`)),
+		evaluateBrowser(`document.getElementById('keyboard-help').hidden`, &hiddenBefore),
 
 		// Open via `?`. chromedp.KeyEvent("?") sends Shift+/ on US layouts,
 		// which is what the handler checks for.
-		chromedp.Focus(`#main`, chromedp.ByQuery),
+		chromedp.Focus(chromedp.CSS(`#main`)),
 		chromedp.KeyEvent("?"),
 		chromedp.Sleep(80*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('keyboard-help').hidden`, &hiddenAfterOpen),
+		evaluateBrowser(`document.getElementById('keyboard-help').hidden`, &hiddenAfterOpen),
 
 		// Focus the LAST focusable inside the dialog, then Tab. The trap
 		// should send focus back to the FIRST focusable (the close button).
-		chromedp.Evaluate(`(function(){
+		captureBrowserResult(chromedp.Evaluate[string](`(function(){
 			var dlg = document.getElementById('keyboard-help');
 			var sel = 'a[href], button:not([disabled]), textarea, input:not([disabled]), select, [tabindex]:not([tabindex="-1"])';
 			var f = Array.from(dlg.querySelectorAll(sel)).filter(function(el){ return !el.hasAttribute('disabled') && el.offsetParent !== null; });
 			if (f.length === 0) return '';
 			f[f.length-1].focus();
 			return document.activeElement && document.activeElement.className;
-		})()`, nil),
+		})()`), nil),
 		chromedp.KeyEvent("\t"),
 		chromedp.Sleep(50*time.Millisecond),
-		chromedp.Evaluate(`document.activeElement && document.activeElement.className`, &trappedID),
+		evaluateBrowser(`document.activeElement && document.activeElement.className`, &trappedID),
 
 		// Esc closes the modal.
 		chromedp.KeyEvent(kb.Escape),
 		chromedp.Sleep(80*time.Millisecond),
-		chromedp.Evaluate(`document.getElementById('keyboard-help').hidden`, &hiddenAfterEsc),
+		evaluateBrowser(`document.getElementById('keyboard-help').hidden`, &hiddenAfterEsc),
 	)
 	if err != nil {
 		t.Fatalf("help modal: %v", err)
@@ -170,14 +189,14 @@ func TestE2E_AriaCurrentTracksActiveView(t *testing.T) {
 	base, ctx := newE2E(t)
 
 	var initialStudio, afterClickStudio, afterClickVisualize string
-	err := chromedp.Run(ctx,
+	err := chromedp.Do(ctx,
 		chromedp.Navigate(base+"/"),
-		chromedp.WaitVisible(`.nav-item[data-view="studio"]`, chromedp.ByQuery),
-		chromedp.AttributeValue(`.nav-item[data-view="studio"]`, "aria-current", &initialStudio, nil, chromedp.ByQuery),
-		chromedp.Click(`.nav-item[data-view="visualize"]`, chromedp.ByQuery),
+		chromedp.WaitVisible(chromedp.CSS(`.nav-item[data-view="studio"]`)),
+		readBrowserAttribute(`.nav-item[data-view="studio"]`, "aria-current", &initialStudio),
+		chromedp.Click(chromedp.CSS(`.nav-item[data-view="visualize"]`)),
 		chromedp.Sleep(150*time.Millisecond),
-		chromedp.AttributeValue(`.nav-item[data-view="studio"]`, "aria-current", &afterClickStudio, nil, chromedp.ByQuery),
-		chromedp.AttributeValue(`.nav-item[data-view="visualize"]`, "aria-current", &afterClickVisualize, nil, chromedp.ByQuery),
+		readBrowserAttribute(`.nav-item[data-view="studio"]`, "aria-current", &afterClickStudio),
+		readBrowserAttribute(`.nav-item[data-view="visualize"]`, "aria-current", &afterClickVisualize),
 	)
 	if err != nil {
 		t.Fatalf("aria-current: %v", err)
