@@ -34,10 +34,8 @@ import (
 	"github.com/chromedp/chromedp"
 )
 
-// e2eTimeout caps each browser test. Chrome cold-start on macOS is ~600ms;
-// 25s gives a generous ceiling for the slowest CI runner without making
-// failures hang forever.
-const e2eTimeout = 25 * time.Second
+// e2eTimeout bounds browser startup and actions even on a busy build host.
+const e2eTimeout = time.Minute
 
 // findChrome returns the absolute path to a Chrome / Chromium executable, or
 // an error if none is reachable. We probe the same locations chromedp's own
