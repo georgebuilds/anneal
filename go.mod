@@ -1,15 +1,15 @@
 module github.com/georgebuilds/anneal
 
-go 1.26.12
+go 1.27
 
 require (
 	charm.land/bubbletea/v2 v2.4.1
 	charm.land/lipgloss/v2 v2.1.1
 	github.com/chromedp/chromedp v0.25.0
-	github.com/gogpu/gputypes v0.5.0
+	github.com/gogpu/gputypes v0.9.3
 	github.com/gogpu/wgpu v0.29.1
-	github.com/rogpeppe/go-internal v1.15.0
-	google.golang.org/protobuf v1.36.11
+	github.com/rogpeppe/go-internal v1.16.0
+	google.golang.org/protobuf v1.36.12
 )
 
 require (
